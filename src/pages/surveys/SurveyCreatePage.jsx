@@ -1,0 +1,304 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import Breadcrumb from '../../components/ui/Breadcrumb';
+import PageTitle from '../../components/ui/PageTitle';
+import Stepper from '../../components/ui/Stepper';
+import { ButtonSpinner, ErrorState, Spinner } from '../../components/ui/States';
+import ProjectSetupForm from '../../components/surveys/form/ProjectSetupForm';
+import MarketsEditor from '../../components/surveys/MarketsEditor';
+import { clonePrefill, emptyForm, toPayload } from '../../components/surveys/form/formState';
+import useSurveyForm from '../../hooks/useSurveyForm';
+import useUnsavedChanges from '../../hooks/useUnsavedChanges';
+import { childNameOf, projectIdOf, surveyApi } from '../../api/surveyApi';
+import { PROJECT_ID_PREFIX, countryName, isPanelCountry } from '../../data/constants';
+import { useApp } from '../../context/AppContext';
+import { formatDate } from '../../utils/format';
+import { SURVEYS_PATH, surveyPath } from '../../utils/routes';
+
+const STEPS = [
+  { key: 'setup', label: 'Project Setup' },
+  { key: 'markets', label: 'Markets' },
+  { key: 'review', label: 'Review & Create' },
+];
+
+const sendLabel = (s) => [s.email && 'Email', s.sms && 'SMS', s.whatsapp && 'WhatsApp'].filter(Boolean).join(', ') || '—';
+
+function Review({ form, onEdit }) {
+  const quota = form.children.reduce((n, c) => n + (Number(c.clientQuota) || 0), 0);
+  const rows = [
+    ['Project Name', form.projectName],
+    ['Project ID', `${PROJECT_ID_PREFIX}${form.projectNumber}`],
+    ['Client', form.client],
+    ['PM Name', form.pmName],
+    ['Description', form.description],
+    ['Initial status', form.status],
+    ['IR', form.clientIr],
+    ['Survey Length', `${form.surveyLength} min`],
+    ['Speeder Limit', `${form.speederLimit} min`],
+    ['Field dates', `${formatDate(form.startDate)} – ${formatDate(form.endDate)}`],
+    ['Cost Per Interview', `${form.currency.toUpperCase()}${form.costPerInterview}`],
+    ['Survey URL Identifier', form.surveyUrlIdentifier],
+    ['Devices', Object.entries(form.devices).filter(([, v]) => v).map(([k]) => k).join(', ')],
+    ['Validation', [form.validateStartEndIp && 'Start-End IP', form.validateCountry && 'Country'].filter(Boolean).join(', ') || 'None'],
+    ['Exclude Survey Completes', form.excludeSurveys.join(', ') || '—'],
+  ];
+  return (
+    <>
+      <div className="card dx-inner-card mb-3">
+        <div className="card-body">
+          <div className="d-flex justify-content-between mb-2">
+            <h6 className="dx-section-title mb-0">Project</h6>
+            <button type="button" className="btn btn-link btn-sm p-0" onClick={() => onEdit('setup')}>
+              Edit
+            </button>
+          </div>
+          <div className="row dx-info-grid">
+            {rows.map(([k, v]) => (
+              <div className="col-md-6" key={k}>
+                <p className="mb-2 text-break">
+                  <strong>{k}:</strong> {v || '—'}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="card dx-inner-card mb-3">
+        <div className="card-body">
+          <div className="d-flex justify-content-between mb-2">
+            <h6 className="dx-section-title mb-0">
+              Markets ({form.children.length}) &middot; total quota {quota}
+            </h6>
+            <button type="button" className="btn btn-link btn-sm p-0" onClick={() => onEdit('markets')}>
+              Edit
+            </button>
+          </div>
+          <div className="table-responsive">
+            <table className="table table-sm table-bordered dx-table mb-0">
+              <thead>
+                <tr>
+                  <th>Market</th>
+                  <th>Child project</th>
+                  <th>Quota</th>
+                  <th>Survey links</th>
+                  <th>Panel settings</th>
+                  <th>Pre-screen</th>
+                </tr>
+              </thead>
+              <tbody>
+                {form.children.map((c) => (
+                  <tr key={c.code}>
+                    <td>
+                      <strong>{c.code}</strong> {countryName(c.code)}
+                    </td>
+                    <td>{childNameOf(form, c)}</td>
+                    <td>{c.clientQuota}</td>
+                    <td>{c.useUniqueLinks ? `${c.liveLinks.length} unique live link(s)` : 'Test + Live URL'}</td>
+                    <td>
+                      {isPanelCountry(c.code)
+                        ? `${c.completePoints} pts · ${sendLabel(c.sendSurvey)} · ${c.pointAllocation}`
+                        : 'External market'}
+                    </td>
+                    <td>{c.preScreen ? `${c.preScreenQuestionIds.length} question(s)` : 'No'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div className="alert alert-info">
+        Partners are added after the survey is created, from the survey&apos;s <strong>Partners</strong> tab. The readiness checklist on the
+        Overview will guide you through testing and going live.
+      </div>
+    </>
+  );
+}
+
+// Full-page Create Survey (also handles Group Clone `?clone=<id>` and Duplicate market `?clone=<id>&market=<childId>`).
+export default function SurveyCreatePage() {
+  const [search] = useSearchParams();
+  const cloneId = search.get('clone');
+  const marketId = search.get('market');
+  const navigate = useNavigate();
+  const { toast, currentUser } = useApp();
+  const f = useSurveyForm(null);
+  const [load, setLoad] = useState({ loading: true, error: '', options: null, source: null });
+  const [step, setStep] = useState('setup');
+  const [market, setMarket] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const fetchAll = useCallback(async () => {
+    setLoad((l) => ({ ...l, loading: true, error: '' }));
+    try {
+      const [options, source] = await Promise.all([surveyApi.options(), cloneId ? surveyApi.get(cloneId) : Promise.resolve(null)]);
+      const initial = source ? clonePrefill(source, marketId) : emptyForm();
+      f.reset(initial);
+      setMarket(initial.children[0]?.code || null);
+      setStep('setup');
+      setLoad({ loading: false, error: '', options, source });
+    } catch (err) {
+      setLoad((l) => ({ ...l, loading: false, error: err.message }));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cloneId, marketId]);
+
+  useEffect(() => {
+    fetchAll();
+  }, [fetchAll]);
+
+  const { bypass } = useUnsavedChanges(f.dirty && !submitting, {
+    message: 'This survey has not been created yet. Leave and lose what you entered?',
+  });
+
+  const goTo = (key) => {
+    setStep(key);
+    window.scrollTo({ top: 0 });
+  };
+
+  const firstFailingMarket = () => f.form.children.find((c) => f.validation.children[c.code])?.code;
+
+  const next = () => {
+    if (step === 'setup') {
+      if (f.setupErrorCount) {
+        f.revealAll();
+        setTimeout(() => document.querySelector('.is-invalid, .invalid-feedback')?.scrollIntoView({ block: 'center' }), 30);
+        return;
+      }
+      goTo('markets');
+    } else if (step === 'markets') {
+      if (f.marketErrorCount) {
+        f.revealAll();
+        const failing = firstFailingMarket();
+        if (failing) setMarket(failing);
+        return;
+      }
+      goTo('review');
+    }
+  };
+
+  const back = () => goTo(step === 'review' ? 'markets' : 'setup');
+
+  const create = async () => {
+    if (f.validation.count) {
+      f.revealAll();
+      goTo(f.setupErrorCount ? 'setup' : 'markets');
+      return;
+    }
+    setSubmitting(true);
+    f.setServerError(null);
+    try {
+      const saved = await surveyApi.create(toPayload(f.form), currentUser.name);
+      bypass();
+      toast('success', `${saved.projectName} (${projectIdOf(saved)}) created. Next: add partners and run a test in each market.`, { timeout: 6000 });
+      navigate(surveyPath(saved.id, 'overview'));
+    } catch (err) {
+      f.setServerError({ message: err.message, field: err.field });
+      f.revealAll();
+      goTo(err.field === 'countries' ? 'markets' : err.field ? 'setup' : step);
+      toast('error', 'Survey was not created.');
+      setSubmitting(false);
+    }
+  };
+
+  const source = load.source;
+  const cloneLabel = source
+    ? marketId
+      ? `Duplicating market ${source.children.find((c) => c.id === marketId)?.code || ''} of ${source.projectName}`
+      : `Group clone of ${source.projectName} (${source.children.length} market${source.children.length === 1 ? '' : 's'})`
+    : '';
+
+  const steps = STEPS.map((s) => ({
+    ...s,
+    errors: f.showAll ? (s.key === 'setup' ? f.setupErrorCount : s.key === 'markets' ? f.marketErrorCount : 0) : 0,
+  }));
+
+  return (
+    <>
+      <Breadcrumb items={[{ label: 'Surveys', to: SURVEYS_PATH }, { label: source ? 'Clone survey' : 'Create survey' }]} />
+      <PageTitle title={source ? 'Clone Survey' : 'Create Survey'} />
+
+      {load.loading ? <Spinner className="py-5" label="Loading form" /> : null}
+      {load.error ? <ErrorState message={load.error} onRetry={fetchAll} /> : null}
+
+      {!load.loading && !load.error && f.form ? (
+        <>
+          {cloneLabel ? (
+            <div className="alert alert-info">
+              {cloneLabel}. Enter a new <strong>Project ID</strong> &mdash; everything else is pre-filled and can be changed. New markets start in Test.
+            </div>
+          ) : null}
+          {f.serverError ? (
+            <div className="alert alert-danger" role="alert">
+              {f.serverError.message}
+            </div>
+          ) : null}
+
+          <Stepper steps={steps} active={step} onSelect={goTo} />
+
+          <div className="dx-step-panel">
+            {step === 'setup' ? (
+              <div className="card dx-inner-card">
+                <div className="card-body">
+                  <ProjectSetupForm f={f} options={load.options} showStatus />
+                </div>
+              </div>
+            ) : null}
+            {step === 'markets' ? (
+              <MarketsEditor f={f} options={load.options} selected={market} onSelect={setMarket} newMarketStatus={f.form.status} />
+            ) : null}
+            {step === 'review' ? (
+              <>
+                {f.validation.count ? (
+                  <div className="alert alert-warning">
+                    {f.validation.count} field{f.validation.count === 1 ? '' : 's'} still need attention
+                    {f.setupErrorCount ? (
+                      <>
+                        {' '}&middot;{' '}
+                        <button type="button" className="btn btn-link btn-sm p-0 align-baseline" onClick={() => goTo('setup')}>
+                          Project Setup ({f.setupErrorCount})
+                        </button>
+                      </>
+                    ) : null}
+                    {f.marketErrorCount ? (
+                      <>
+                        {' '}&middot;{' '}
+                        <button type="button" className="btn btn-link btn-sm p-0 align-baseline" onClick={() => goTo('markets')}>
+                          Markets ({f.marketErrorCount})
+                        </button>
+                      </>
+                    ) : null}
+                  </div>
+                ) : null}
+                <Review form={f.form} onEdit={goTo} />
+              </>
+            ) : null}
+          </div>
+
+          <div className="dx-step-nav">
+            <Link to={SURVEYS_PATH} className="btn btn-link">
+              Cancel
+            </Link>
+            <div>
+              {step !== 'setup' ? (
+                <button type="button" className="btn btn-light mr-2" onClick={back} disabled={submitting}>
+                  &larr; Back
+                </button>
+              ) : null}
+              {step !== 'review' ? (
+                <button type="button" className="btn btn-primary rounded-pill px-4" onClick={next}>
+                  Next &rarr;
+                </button>
+              ) : (
+                <button type="button" className="btn btn-success rounded-pill px-4" onClick={create} disabled={submitting || f.validation.count > 0}>
+                  {submitting ? <ButtonSpinner /> : null}
+                  {submitting ? 'Creating…' : 'Create survey'}
+                </button>
+              )}
+            </div>
+          </div>
+        </>
+      ) : null}
+    </>
+  );
+}
