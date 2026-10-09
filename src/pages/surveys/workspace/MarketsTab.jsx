@@ -7,7 +7,7 @@ import { createSurveyPath } from '../../../utils/routes';
 export default function MarketsTab() {
   const { code } = useParams();
   const navigate = useNavigate();
-  const { survey, draft, options, reload, saveDraft, discardDraft, showErrors, saving, basePath } = useOutletContext();
+  const { survey, child, draft, options, reload, saveDraft, discardDraft, showErrors, saving, basePath } = useOutletContext();
   if (!draft.form) return <Spinner className="py-5" />;
 
   return (
@@ -21,8 +21,11 @@ export default function MarketsTab() {
         f={draft}
         options={options}
         survey={survey}
-        selected={code}
-        onSelect={(next) => navigate(next ? `${basePath}/markets/${next}` : `${basePath}/markets`)}
+        selected={child ? child.code : code}
+        lockCode={child ? child.code : null}
+        onSelect={(next) => {
+          if (!child) navigate(next ? `${basePath}/markets/${next}` : `${basePath}/markets`);
+        }}
         newMarketStatus="Test"
         onStatusChanged={reload}
         onDuplicate={(child) => navigate(createSurveyPath({ cloneFrom: survey.id, market: child.id }))}

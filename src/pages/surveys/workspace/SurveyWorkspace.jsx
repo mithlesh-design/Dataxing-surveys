@@ -4,31 +4,34 @@ import Breadcrumb from '../../../components/ui/Breadcrumb';
 import { RouteTabs } from '../../../components/ui/Tabs';
 import { ErrorState, Spinner } from '../../../components/ui/States';
 import Icon from '../../../components/Icons';
-import KpiStrip from '../../../components/surveys/KpiStrip';
 import StatusSelect from '../../../components/surveys/StatusSelect';
-import { exportAllUsers } from '../../../components/surveys/details/InsightCards';
+import { exportAllUsers, partnerServesMarket } from '../../../components/surveys/details/InsightCards';
 import { formFromSurvey, toPayload } from '../../../components/surveys/form/formState';
 import useSurveyForm from '../../../hooks/useSurveyForm';
 import useUnsavedChanges from '../../../hooks/useUnsavedChanges';
-import { projectIdOf, surveyApi } from '../../../api/surveyApi';
+import { childNameOf, emailScheduleStatus, projectIdOf, surveyApi } from '../../../api/surveyApi';
+import { countryName, isPanelCountry } from '../../../data/constants';
 import { useApp } from '../../../context/AppContext';
-import { SURVEYS_PATH, createSurveyPath, surveyPath } from '../../../utils/routes';
+import { isChildLogEntry } from '../../../utils/changeLog';
+import { SURVEYS_PATH, childPath, createSurveyPath, surveyPath } from '../../../utils/routes';
 
 const withoutChildren = (form) => JSON.stringify({ ...form, children: null });
 
 /**
- * Full-page survey workspace: header, KPI strip and horizontal tabs for the whole lifecycle.
+ * Full-page survey workspace: header and horizontal tabs for the whole lifecycle.
+ * With a `childCode` route param it is the child project (one market) workspace: every tab is
+ * scoped to that market and a Schedule tab is added.
  * Setup and Markets edit one shared draft (saved together); other tabs act on the saved survey.
  */
 export default function SurveyWorkspace() {
-  const { surveyId } = useParams();
+  const { surveyId, childCode } = useParams();
   const navigate = useNavigate();
   const { toast, confirm, currentUser } = useApp();
   const [state, setState] = useState({ loading: true, error: '', notFound: false, survey: null, options: null });
   const [saving, setSaving] = useState(false);
   const [pageGuard, setPageGuard] = useState({ dirty: false, message: '' });
   const draft = useSurveyForm(null);
-  const base = surveyPath(surveyId);
+  const base = childCode ? childPath(surveyId, childCode) : surveyPath(surveyId);
 
   const load = useCallback(
     async (silent = false) => {
@@ -74,6 +77,7 @@ export default function SurveyWorkspace() {
   const showErrors = () => {
     draft.revealAll();
     if (draft.setupErrorCount) navigate(`${base}/setup`);
+    else if (childCode) navigate(`${base}/markets`);
     else {
       const failing = draft.form.children.find((c) => draft.validation.children[c.code]);
       navigate(`${base}/markets${failing ? `/${failing.code}` : ''}`);
@@ -153,7 +157,36 @@ export default function SurveyWorkspace() {
   }
 
   const survey = state.survey;
+  const child = childCode ? survey.children.find((c) => c.code === childCode) || null : null;
+
+  if (childCode && !child) {
+    return (
+      <>
+        <Breadcrumb items={[{ label: 'Surveys', to: SURVEYS_PATH }, { label: survey.projectName, to: surveyPath(survey.id) }, { label: 'Not found' }]} />
+        <div className="card dx-inner-card">
+          <div className="card-body text-center py-5">
+            <h5>Child project not found</h5>
+            <p className="text-muted">
+              The {childCode} market may have been removed from {survey.projectName}.
+            </p>
+            <Link to={surveyPath(survey.id)} className="btn btn-primary rounded-pill px-3">
+              Open {survey.projectName}
+            </Link>
+          </div>
+        </div>
+      </>
+    );
+  }
+
   const marketCount = draft.form ? draft.form.children.length : survey.children.length;
+  const counts = child
+    ? {
+        markets: undefined,
+        partners: survey.partners.filter((p) => partnerServesMarket(p, child.code)).length,
+        tests: survey.testUsers.filter((u) => u.code === child.code).length,
+        log: survey.changeLog.filter((e) => isChildLogEntry(survey, child, e)).length,
+      }
+    : { markets: marketCount, partners: survey.partners.length, tests: survey.testUsers.length, log: survey.changeLog.length };
   const tabs = [
     { to: 'overview', label: 'Overview' },
     {
@@ -165,18 +198,23 @@ export default function SurveyWorkspace() {
     {
       to: 'markets',
       label: 'Markets',
-      count: marketCount,
+      count: counts.markets,
       dot: draft.marketErrorCount ? 'danger' : marketsDirty ? 'warning' : null,
       dotTitle: draft.marketErrorCount ? 'Needs attention' : 'Unsaved changes',
     },
-    { to: 'partners', label: 'Partners', count: survey.partners.length },
-    { to: 'testing', label: 'Testing', count: survey.testUsers.length },
+    { to: 'partners', label: 'Partners', count: counts.partners },
+    { to: 'testing', label: 'Testing', count: counts.tests },
     { to: 'fieldwork', label: 'Fieldwork' },
-    { to: 'activity', label: 'Activity', count: survey.changeLog.length },
+    { to: 'activity', label: 'Activity', count: counts.log },
   ];
+  if (child) {
+    const upcoming = survey.emailSchedules.filter((e) => e.code === child.code && emailScheduleStatus(e) === 'Scheduled').length;
+    tabs.push({ to: 'schedule', label: 'Schedule', count: upcoming || undefined });
+  }
 
   const context = {
     survey,
+    child,
     options: state.options,
     reload,
     draft,
@@ -189,7 +227,39 @@ export default function SurveyWorkspace() {
     basePath: base,
   };
 
-  return (
+  const header = child ? (
+    <>
+      <Breadcrumb
+        items={[{ label: 'Surveys', to: SURVEYS_PATH }, { label: survey.projectName, to: surveyPath(survey.id) }, { label: childNameOf(survey, child) }]}
+      />
+      <div className="dx-title-wrap">
+        <div className="dx-title-card dx-workspace-head">
+          <div className="dx-workspace-title">
+            <h4 className="dx-title">{childNameOf(survey, child)}</h4>
+            <div className="dx-workspace-meta">
+              {countryName(child.code)} ({child.code}) &middot; {isPanelCountry(child.code) ? 'DataXing panel market' : 'external market'} &middot;
+              child of {survey.projectName} &middot; {projectIdOf(survey)} &middot; {survey.client} &middot; PM {survey.pmName}
+            </div>
+          </div>
+          <div className="dx-workspace-actions">
+            <StatusSelect survey={survey} child={child} onChanged={reload} label="Status" className="dx-head-status" />
+            <button
+              type="button"
+              className="btn btn-light btn-sm"
+              onClick={() => navigate(createSurveyPath({ cloneFrom: survey.id, market: child.id }))}
+            >
+              <Icon name="copy" size={16} className="mr-1" />
+              Duplicate as new survey
+            </button>
+            <button type="button" className="btn btn-light btn-sm" onClick={() => exportAllUsers(survey, child, toast)}>
+              <Icon name="download" size={16} className="mr-1" />
+              Export Users
+            </button>
+          </div>
+        </div>
+      </div>
+    </>
+  ) : (
     <>
       <Breadcrumb items={[{ label: 'Surveys', to: SURVEYS_PATH }, { label: survey.projectName }]} />
       <div className="dx-title-wrap">
@@ -214,7 +284,12 @@ export default function SurveyWorkspace() {
           </div>
         </div>
       </div>
-      <KpiStrip survey={survey} />
+    </>
+  );
+
+  return (
+    <>
+      {header}
       <RouteTabs items={tabs} label="Survey sections" />
       <div className="dx-tab-panel">
         <Outlet context={context} />

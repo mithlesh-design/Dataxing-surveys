@@ -199,8 +199,10 @@ export const partnerStatusLabel =(status) => ({ Live: 'Open', End: 'Closed' }[st
 
 export const partnerMarketsLabel = (p) => (p.markets === 'all' ? 'All Markets' : p.markets.join(', ') || '—');
 
+export const partnerServesMarket = (p, code) => p.markets === 'all' || p.markets.includes(code);
+
 export function PartnerStatsCard({ survey, child, toast }) {
-  const partners = survey.partners.filter((p) => !child || p.markets === 'all' || p.markets.includes(child.code));
+  const partners = survey.partners.filter((p) => !child || partnerServesMarket(p, child.code));
   if (!partners.length) return null;
   return (
     <div className="card dx-inner-card mb-4">

@@ -55,11 +55,13 @@ function AddMarket({ existing, onAdd }) {
  * Master-detail market editor.
  * `survey` is the saved survey (workspace) or null (create). Saved markets get a live StatusSelect;
  * draft markets inherit `newMarketStatus` until the survey is saved.
+ * `lockCode` (child project workspace) shows only that market: no adding or removing markets.
+ * The draft keeps every market, so saving leaves the other markets untouched.
  */
-export default function MarketsEditor({ f, options, survey = null, selected, onSelect, newMarketStatus, onStatusChanged, onDuplicate }) {
+export default function MarketsEditor({ f, options, survey = null, selected, onSelect, newMarketStatus, onStatusChanged, onDuplicate, lockCode = null }) {
   const { confirm } = useApp();
   const { form, setChild, setChildren, err, touch, validation, showAll } = f;
-  const children = form.children;
+  const children = lockCode ? form.children.filter((c) => c.code === lockCode) : form.children;
   const current = children.find((c) => c.code === selected) || children[0] || null;
   const savedOf = (child) => (survey && child.id ? survey.children.find((c) => c.id === child.id) : null);
   const totalQuota = children.reduce((sum, c) => sum + (Number(c.clientQuota) || 0), 0);
@@ -88,7 +90,7 @@ export default function MarketsEditor({ f, options, survey = null, selected, onS
       });
       if (!ok) return;
     }
-    const rest = children.filter((c) => c.code !== child.code);
+    const rest = form.children.filter((c) => c.code !== child.code);
     setChildren(() => rest);
     onSelect(rest[0]?.code || null);
   };
@@ -101,7 +103,7 @@ export default function MarketsEditor({ f, options, survey = null, selected, onS
       <aside className="dx-markets-list card dx-inner-card">
         <div className="card-body p-2">
           <div className="d-flex justify-content-between align-items-baseline px-2 pt-1 pb-2">
-            <strong>Markets ({children.length})</strong>
+            <strong>{lockCode ? 'Market' : `Markets (${children.length})`}</strong>
             <small className="text-muted">Quota {totalQuota}</small>
           </div>
           {/* phone: markets collapse into a select */}
@@ -143,8 +145,12 @@ export default function MarketsEditor({ f, options, survey = null, selected, onS
               );
             })}
           </ul>
-          <AddMarket existing={children.map((c) => c.code)} onAdd={add} />
-          {err('countries', showAll) ? <div className="invalid-feedback d-block px-1">{err('countries', true)}</div> : null}
+          {lockCode ? null : (
+            <>
+              <AddMarket existing={children.map((c) => c.code)} onAdd={add} />
+              {err('countries', showAll) ? <div className="invalid-feedback d-block px-1">{err('countries', true)}</div> : null}
+            </>
+          )}
         </div>
       </aside>
 
@@ -230,7 +236,11 @@ export default function MarketsEditor({ f, options, survey = null, selected, onS
                 <div>
                   <strong>Remove this market</strong>
                   <div className="small text-muted">
-                    {savedOf(current) ? 'Deletes the child survey and its fieldwork when you save.' : 'Not saved yet — removes it from this draft.'}
+                    {lockCode
+                      ? `Markets are added and removed from the ${projectName} Markets tab.`
+                      : savedOf(current)
+                        ? 'Deletes the child survey and its fieldwork when you save.'
+                        : 'Not saved yet — removes it from this draft.'}
                   </div>
                 </div>
                 <div className="text-nowrap">
@@ -239,9 +249,11 @@ export default function MarketsEditor({ f, options, survey = null, selected, onS
                       Duplicate as new survey
                     </button>
                   ) : null}
-                  <button type="button" className="btn btn-outline-danger btn-sm" onClick={() => remove(current)}>
-                    Remove market
-                  </button>
+                  {lockCode ? null : (
+                    <button type="button" className="btn btn-outline-danger btn-sm" onClick={() => remove(current)}>
+                      Remove market
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

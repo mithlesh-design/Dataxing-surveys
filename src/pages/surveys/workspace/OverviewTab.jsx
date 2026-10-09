@@ -1,15 +1,22 @@
 import { Link, useOutletContext } from 'react-router-dom';
 import { InfoGrid, RedirectLinks, detailRows } from '../../../components/surveys/SurveyInfo';
-import ReadinessChecklist from '../../../components/surveys/ReadinessChecklist';
 import StatusSelect from '../../../components/surveys/StatusSelect';
+import SummaryCards from '../../../components/surveys/SummaryCards';
+import { totalQuota } from '../../../api/surveyApi';
 import { countryName, isPanelCountry } from '../../../data/constants';
 import { aggregateHits, HIT, irPct } from '../../../utils/stats';
 import { fixed2, formatLogWhen } from '../../../utils/format';
-import { ACTION_BADGE, summarizeLog } from '../../../utils/changeLog';
+import { ACTION_BADGE, isChildLogEntry, summarizeLog } from '../../../utils/changeLog';
+import { childPath } from '../../../utils/routes';
 
+// In a child project everything (markets, summary cards, activity) is scoped to that one market.
 export default function OverviewTab() {
-  const { survey, reload, basePath } = useOutletContext();
-  const recent = survey.changeLog.slice().sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 5);
+  const { survey, child, reload, basePath } = useOutletContext();
+  const markets = child ? [child] : survey.children;
+  const stats = child ? aggregateHits(survey.hits, (h) => h[HIT.CODE] === child.code) : aggregateHits(survey.hits);
+  const quota = child ? Number(child.clientQuota) || 0 : totalQuota(survey);
+  const log = child ? survey.changeLog.filter((e) => isChildLogEntry(survey, child, e)) : survey.changeLog;
+  const recent = log.slice().sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 5);
 
   return (
     <div className="row">
@@ -22,19 +29,19 @@ export default function OverviewTab() {
                 Edit setup
               </Link>
             </div>
-            <InfoGrid rows={detailRows(survey)} />
+            <InfoGrid rows={detailRows(survey, child)} />
           </div>
         </div>
 
         <div className="card dx-inner-card mb-4">
           <div className="card-body">
             <div className="d-flex justify-content-between align-items-center mb-2">
-              <h6 className="dx-section-title mb-0">Markets</h6>
+              <h6 className="dx-section-title mb-0">{child ? 'Market' : 'Markets'}</h6>
               <Link to={`${basePath}/markets`} className="btn btn-link btn-sm p-0">
-                Manage markets
+                {child ? 'Manage market' : 'Manage markets'}
               </Link>
             </div>
-            {survey.children.length === 0 ? (
+            {markets.length === 0 ? (
               <p className="text-muted mb-0">
                 No markets yet. <Link to={`${basePath}/markets`}>Add a market</Link> to start fieldwork.
               </p>
@@ -53,12 +60,17 @@ export default function OverviewTab() {
                     </tr>
                   </thead>
                   <tbody>
-                    {survey.children.map((c) => {
+                    {markets.map((c) => {
                       const s = aggregateHits(survey.hits, (h) => h[HIT.CODE] === c.code);
+                      const label = (
+                        <>
+                          <strong>{c.code}</strong> {countryName(c.code)}
+                        </>
+                      );
                       return (
                         <tr key={c.id}>
                           <td>
-                            <strong>{c.code}</strong> {countryName(c.code)}
+                            {child ? label : <Link to={childPath(survey.id, c.code)} title="Open child project">{label}</Link>}
                             {isPanelCountry(c.code) ? <span className="badge badge-primary dx-panel-badge">panel</span> : null}
                           </td>
                           <td>
@@ -69,10 +81,10 @@ export default function OverviewTab() {
                           <td>{s.hits}</td>
                           <td>{fixed2(irPct(s))}</td>
                           <td className="text-right text-nowrap">
-                            <Link to={`${basePath}/markets/${c.code}`} className="btn btn-outline-primary btn-sm mr-1">
+                            <Link to={child ? `${basePath}/markets` : `${basePath}/markets/${c.code}`} className="btn btn-outline-primary btn-sm mr-1">
                               Configure
                             </Link>
-                            <Link to={`${basePath}/testing?market=${c.code}`} className="btn btn-outline-info btn-sm">
+                            <Link to={child ? `${basePath}/testing` : `${basePath}/testing?market=${c.code}`} className="btn btn-outline-info btn-sm">
                               Test
                             </Link>
                           </td>
@@ -98,7 +110,7 @@ export default function OverviewTab() {
       </div>
 
       <div className="col-lg-4">
-        <ReadinessChecklist survey={survey} onChanged={reload} />
+        <SummaryCards stats={stats} quota={quota} startDate={survey.startDate} endDate={survey.endDate} />
         <div className="card dx-inner-card mb-4">
           <div className="card-body">
             <div className="d-flex justify-content-between align-items-center mb-2">

@@ -4,7 +4,7 @@ import SaveBar from '../../../components/ui/SaveBar';
 import { Spinner } from '../../../components/ui/States';
 
 export default function SetupTab() {
-  const { draft, options, saveDraft, discardDraft, showErrors, saving } = useOutletContext();
+  const { survey, child, draft, options, saveDraft, discardDraft, showErrors, saving } = useOutletContext();
   if (!draft.form) return <Spinner className="py-5" />;
 
   return (
@@ -18,7 +18,14 @@ export default function SetupTab() {
         <div className="card-body">
           <h6 className="dx-section-title">Project setup</h6>
           <p className="text-muted small mb-3">
-            Project-level settings shared by every market. Status is changed from the header so changes are confirmed before going live.
+            {child ? (
+              <>
+                These settings belong to <strong>{survey.projectName}</strong> and apply to all {survey.children.length} of its market(s). Settings
+                for {child.code} only are under Markets.
+              </>
+            ) : (
+              'Project-level settings shared by every market. Status is changed from the header so changes are confirmed before going live.'
+            )}
           </p>
           <ProjectSetupForm f={draft} options={options} />
         </div>

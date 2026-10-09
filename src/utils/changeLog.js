@@ -27,3 +27,10 @@ export const summarizeLog = (entry) => {
     }
   }
 };
+
+// Entries about one child project: tagged with its market code, or targeting `<project>_<code>` (optionally with a suffix or " / item").
+export const isChildLogEntry = (survey, child, entry) => {
+  if (entry.code) return entry.code === child.code;
+  const name = `${survey.projectName}_${child.code}`;
+  return entry.target === name || entry.target.startsWith(`${name}_`) || entry.target.startsWith(`${name} / `);
+};

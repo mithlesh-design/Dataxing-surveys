@@ -10,7 +10,7 @@ import useSurveyList from '../../hooks/useSurveyList';
 import { SURVEY_STATUSES, countryName, isPanelCountry } from '../../data/constants';
 import { dropoutPct, irPct } from '../../utils/stats';
 import { fixed2, formatDate } from '../../utils/format';
-import { createSurveyPath, surveyPath } from '../../utils/routes';
+import { childPath, createSurveyPath, surveyPath } from '../../utils/routes';
 
 const COLUMNS_KEY = 'dx-list-columns';
 
@@ -171,7 +171,7 @@ export default function SurveyListPage() {
                         <tr key={c.id} className="dx-child-row-tr">
                           <td className="dx-name-cell dx-child-cell">
                             <span className="dx-tree">{'└'}</span>
-                            <Link to={surveyPath(s.id, `markets/${c.code}`)} className="dx-link-btn">
+                            <Link to={childPath(s.id, c.code)} className="dx-link-btn">
                               {c.projectName}
                             </Link>
                           </td>

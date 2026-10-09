@@ -6,15 +6,17 @@ import { childNameOf, surveyApi } from '../../../api/surveyApi';
 import { useApp } from '../../../context/AppContext';
 import { aggregateHits, dropoutPct, HIT, irPct } from '../../../utils/stats';
 import { copyText, partnerEntryLink } from '../../../utils/links';
-import { exportPartnerHits, partnerMarketsLabel, partnerStatusLabel } from '../../../components/surveys/details/InsightCards';
+import { exportPartnerHits, partnerMarketsLabel, partnerServesMarket, partnerStatusLabel } from '../../../components/surveys/details/InsightCards';
 
 export default function PartnersTab() {
-  const { survey, reload, basePath, options } = useOutletContext();
+  const { survey, child, reload, basePath, options } = useOutletContext();
   const { toast, confirm, currentUser } = useApp();
   const [linksFor, setLinksFor] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const allAssigned = options.partners.every((d) => survey.partners.some((p) => p.partnerId === d.id));
+  // A child project only lists the partners that send traffic to its market, with that market's numbers.
+  const partners = child ? survey.partners.filter((p) => partnerServesMarket(p, child.code)) : survey.partners;
 
   const refresh = async () => {
     setRefreshing(true);
@@ -48,7 +50,7 @@ export default function PartnersTab() {
     }
   };
 
-  const marketsOf = (p) => survey.children.filter((c) => p.markets === 'all' || p.markets.includes(c.code));
+  const marketsOf = (p) => survey.children.filter((c) => (!child || c.code === child.code) && partnerServesMarket(p, c.code));
 
   const copyAll = async (p) => {
     const text = marketsOf(p)
@@ -64,7 +66,11 @@ export default function PartnersTab() {
         <div className="d-flex flex-wrap justify-content-between align-items-center mb-3">
           <div>
             <h6 className="dx-section-title mb-1">Partners</h6>
-            <small className="text-muted">Partners assigned to all markets cascade to every child survey automatically.</small>
+            <small className="text-muted">
+              {child
+                ? `Partners sending traffic to ${child.code}. Partners belong to ${survey.projectName}; edits apply to every market they serve.`
+                : 'Partners assigned to all markets cascade to every child survey automatically.'}
+            </small>
           </div>
           <div className="mt-2 mt-md-0">
             <button type="button" className="btn btn-outline-secondary btn-sm mr-2" onClick={refresh} disabled={refreshing}>
@@ -103,15 +109,16 @@ export default function PartnersTab() {
               </tr>
             </thead>
             <tbody>
-              {survey.partners.length === 0 ? (
+              {partners.length === 0 ? (
                 <tr>
                   <td colSpan={15} className="text-center text-muted py-4">
-                    No partners assigned yet. <Link to={`${basePath}/partners/new`}>Add a partner</Link> to start sending traffic.
+                    {child ? `No partners send traffic to ${child.code} yet.` : 'No partners assigned yet.'}{' '}
+                    <Link to={`${basePath}/partners/new`}>Add a partner</Link> to start sending traffic.
                   </td>
                 </tr>
               ) : (
-                survey.partners.map((p, i) => {
-                  const s = aggregateHits(survey.hits, (h) => h[HIT.PARTNER] === p.id);
+                partners.map((p, i) => {
+                  const s = aggregateHits(survey.hits, (h) => h[HIT.PARTNER] === p.id && (!child || h[HIT.CODE] === child.code));
                   return (
                     <Fragment key={p.id}>
                       <tr>
@@ -147,7 +154,7 @@ export default function PartnersTab() {
                             type="button"
                             className="btn btn-outline-success btn-sm mr-1"
                             title={`Export ${p.name} respondents`}
-                            onClick={() => exportPartnerHits(survey, p, toast)}
+                            onClick={() => exportPartnerHits(survey, p, toast, child)}
                           >
                             Export
                           </button>

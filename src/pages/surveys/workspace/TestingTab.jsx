@@ -10,14 +10,14 @@ import { countryName } from '../../../data/constants';
 import { useApp } from '../../../context/AppContext';
 import { copyText } from '../../../utils/links';
 
-// QA area: run tests per market and review the test users they produce.
+// QA area: run tests per market and review the test users they produce. A child project tests only its own market.
 export default function TestingTab() {
-  const { survey, reload, basePath } = useOutletContext();
+  const { survey, child, reload, basePath } = useOutletContext();
   const { toast } = useApp();
   const [search, setSearch] = useSearchParams();
   const [busy, setBusy] = useState(null);
   const [highlightId, setHighlightId] = useState(null);
-  const marketCode = search.get('market') || '';
+  const marketCode = child ? child.code : search.get('market') || '';
   const selected = survey.children.find((c) => c.code === marketCode) || null;
   const markets = selected ? [selected] : survey.children;
 
@@ -72,12 +72,14 @@ export default function TestingTab() {
 
   return (
     <>
-      <ButtonTabs
-        items={chipItems}
-        value={selected ? selected.code : ''}
-        onChange={(v) => setSearch(v ? { market: v } : {}, { replace: true })}
-        label="Market"
-      />
+      {child ? null : (
+        <ButtonTabs
+          items={chipItems}
+          value={selected ? selected.code : ''}
+          onChange={(v) => setSearch(v ? { market: v } : {}, { replace: true })}
+          label="Market"
+        />
+      )}
       <div className="card dx-inner-card mb-4">
         <div className="card-body">
           <h6 className="dx-section-title">Run tests</h6>

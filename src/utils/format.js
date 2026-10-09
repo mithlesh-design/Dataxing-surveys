@@ -16,6 +16,12 @@ export const toYmd = (value) => {
 
 export const todayYmd = () => toYmd(new Date());
 
+// Value for <input type="datetime-local">: local "YYYY-MM-DDTHH:mm".
+export const toDateTimeInput = (value) => {
+  const d = toDate(value);
+  return `${toYmd(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
 // 10/08/2026 (month/day/year, as the reference tables show)
 export const formatDate = (value) => {
   if (!value) return '';

@@ -12,6 +12,24 @@ import PartnerFormPage from './pages/surveys/workspace/PartnerFormPage';
 import TestingTab from './pages/surveys/workspace/TestingTab';
 import FieldworkTab from './pages/surveys/workspace/FieldworkTab';
 import ActivityTab from './pages/surveys/workspace/ActivityTab';
+import ScheduleTab from './pages/surveys/workspace/ScheduleTab';
+import EmailTemplateFormPage from './pages/surveys/workspace/EmailTemplateFormPage';
+import EmailScheduleFormPage from './pages/surveys/workspace/EmailScheduleFormPage';
+
+// Tabs shared by the parent survey workspace and the child project (one market) workspace.
+const sharedTabs = [
+  { index: true, element: <Navigate to="overview" replace /> },
+  { path: 'overview', element: <OverviewTab /> },
+  { path: 'setup', element: <SetupTab /> },
+  { path: 'markets', element: <MarketsTab /> },
+  { path: 'partners', element: <PartnersTab /> },
+  { path: 'partners/new', element: <PartnerFormPage /> },
+  { path: 'partners/:partnerId', element: <PartnerFormPage /> },
+  { path: 'testing', element: <TestingTab /> },
+  { path: 'fieldwork', element: <FieldworkTab /> },
+  { path: 'activity', element: <ActivityTab /> },
+  { path: '*', element: <Navigate to="overview" replace /> },
+];
 
 // Data router (createHashRouter) so pages can block navigation while they hold unsaved changes.
 const router = createHashRouter([
@@ -25,19 +43,19 @@ const router = createHashRouter([
       {
         path: 'surveys/:surveyId',
         element: <SurveyWorkspace />,
+        children: [...sharedTabs, { path: 'markets/:code', element: <MarketsTab /> }],
+      },
+      {
+        // Child project: same workspace scoped to one market, plus the Schedule tab.
+        path: 'surveys/:surveyId/child/:childCode',
+        element: <SurveyWorkspace />,
         children: [
-          { index: true, element: <Navigate to="overview" replace /> },
-          { path: 'overview', element: <OverviewTab /> },
-          { path: 'setup', element: <SetupTab /> },
-          { path: 'markets', element: <MarketsTab /> },
-          { path: 'markets/:code', element: <MarketsTab /> },
-          { path: 'partners', element: <PartnersTab /> },
-          { path: 'partners/new', element: <PartnerFormPage /> },
-          { path: 'partners/:partnerId', element: <PartnerFormPage /> },
-          { path: 'testing', element: <TestingTab /> },
-          { path: 'fieldwork', element: <FieldworkTab /> },
-          { path: 'activity', element: <ActivityTab /> },
-          { path: '*', element: <Navigate to="overview" replace /> },
+          ...sharedTabs,
+          { path: 'schedule', element: <ScheduleTab /> },
+          { path: 'schedule/templates/new', element: <EmailTemplateFormPage /> },
+          { path: 'schedule/templates/:templateId', element: <EmailTemplateFormPage /> },
+          { path: 'schedule/emails/new', element: <EmailScheduleFormPage /> },
+          { path: 'schedule/emails/:scheduleId', element: <EmailScheduleFormPage /> },
         ],
       },
       // Legacy entry point: Schedule Survey is now part of Surveys.

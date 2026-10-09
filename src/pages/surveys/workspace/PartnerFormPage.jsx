@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import Select from 'react-select';
 import PartnerForm from '../../../components/surveys/form/PartnerForm';
@@ -9,13 +9,15 @@ export default function PartnerFormPage() {
   const { partnerId } = useParams();
   const [search, setSearch] = useSearchParams();
   const navigate = useNavigate();
-  const { survey, options, reload, basePath, setPageGuard, bypass } = useOutletContext();
+  const { survey, child, options, reload, basePath, setPageGuard, bypass } = useOutletContext();
   const isNew = !partnerId;
   const row = isNew ? null : survey.partners.find((p) => p.id === partnerId);
   const directoryId = search.get('partner') || '';
   const directory = isNew ? options.partners.find((d) => d.id === directoryId) : null;
   const available = options.partners.filter((d) => !survey.partners.some((p) => p.partnerId === d.id));
   const partnersPath = `${basePath}/partners`;
+  // From a child project, a new partner starts assigned to that market only.
+  const defaultMarkets = useMemo(() => (child ? [child.code] : 'all'), [child]);
 
   const onDirtyChange = useCallback(
     (dirty) => setPageGuard({ dirty, message: 'Your partner settings have not been saved. Leave without saving?' }),
@@ -80,6 +82,7 @@ export default function PartnerFormPage() {
                   survey={survey}
                   directory={directory}
                   row={row}
+                  defaultMarkets={defaultMarkets}
                   onDirtyChange={onDirtyChange}
                   onCancel={() => navigate(partnersPath)}
                   onSaved={async () => {

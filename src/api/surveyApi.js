@@ -8,8 +8,10 @@ import {
   PROJECT_ID_PREFIX,
   SURVEY_STATUSES,
   countryName,
+  isPanelCountry,
 } from '../data/constants';
 import { aggregateHits, HIT } from '../utils/stats';
+import { formatDateTime } from '../utils/format';
 import { uuid, randomUniqueId } from '../utils/ids';
 import { buildSeed, newChild } from './seed';
 
@@ -36,6 +38,7 @@ const loadDb = () => {
       const parsed = JSON.parse(raw);
       if (parsed.version === DB_VERSION) {
         db = parsed;
+        normalize(db);
         return db;
       }
     }
@@ -43,8 +46,17 @@ const loadDb = () => {
     // corrupted or unavailable storage: fall through to a fresh seed
   }
   db = { version: DB_VERSION, surveys: buildSeed() };
+  normalize(db);
   persist();
   return db;
+};
+
+// Collections added after DB_VERSION 3: fill them in place so existing local data is kept.
+const normalize = (state) => {
+  state.surveys.forEach((s) => {
+    if (!Array.isArray(s.emailTemplates)) s.emailTemplates = [];
+    if (!Array.isArray(s.emailSchedules)) s.emailSchedules = [];
+  });
 };
 
 const persist = () => {
@@ -59,6 +71,7 @@ export const readDb = () => loadDb();
 
 export const resetDemoData = () => {
   db = { version: DB_VERSION, surveys: buildSeed() };
+  normalize(db);
   persist();
 };
 
@@ -109,7 +122,7 @@ const matchesFilters = (s, f = {}, headerCountry = '') => {
 };
 
 const summarize = (s) => {
-  const { hits, testUsers, changeLog, ...rest } = s;
+  const { hits, testUsers, changeLog, emailTemplates, emailSchedules, ...rest } = s;
   return {
     ...clone(rest),
     projectId: projectIdOf(s),
@@ -188,7 +201,7 @@ const displayValue = (key, value) => {
     return on.length ? on.join(', ') : '(none)';
   }
   if (key === 'projectNumber') return `${PROJECT_ID_PREFIX}${value}`;
-  if (key === 'disclaimer') return String(value).length > 40 ? `${String(value).slice(0, 40)}…` : String(value);
+  if (key === 'disclaimer' || key === 'body') return String(value).length > 40 ? `${String(value).slice(0, 40)}…` : String(value);
   return String(value);
 };
 
@@ -201,11 +214,13 @@ const log = (survey, entry) => {
   survey.changeLog.unshift({ id: uuid(), at: new Date().toISOString(), ...entry });
 };
 
-const logDiffs = (survey, who, target, changes) => {
+// `code` tags entries that belong to one child project (market).
+const logDiffs = (survey, who, target, changes, code) => {
   const statusChanges = changes.filter((c) => c.key === 'status');
   const otherChanges = changes.filter((c) => c.key !== 'status');
-  if (otherChanges.length) log(survey, { who, action: 'update', target, changes: otherChanges });
-  if (statusChanges.length) log(survey, { who, action: 'status_change', target, changes: statusChanges });
+  const tag = code ? { code } : {};
+  if (otherChanges.length) log(survey, { who, action: 'update', target, changes: otherChanges, ...tag });
+  if (statusChanges.length) log(survey, { who, action: 'status_change', target, changes: statusChanges, ...tag });
 };
 
 // ---------- validation ----------
@@ -242,6 +257,29 @@ const pickChild = (c) => {
   });
   return out;
 };
+
+// ---------- email templates / schedules (child projects in panel markets) ----------
+
+const TEMPLATE_LABELS = { name: 'Template Name', subject: 'Subject', body: 'Body', active: 'Active' };
+const SCHEDULE_LABELS = { templateName: 'Template', sendAt: 'Send At', audience: 'Audience' };
+
+const findChild = (survey, code) => {
+  const child = survey.children.find((c) => c.code === code);
+  if (!child) throw new ApiError('Child survey not found.', { status: 404 });
+  return child;
+};
+
+// Displayed status: a scheduled email counts as sent once its send time has passed.
+export const emailScheduleStatus = (entry, now = Date.now()) => {
+  if (entry.status === 'Cancelled') return 'Cancelled';
+  return new Date(entry.sendAt).getTime() <= now ? 'Sent' : 'Scheduled';
+};
+
+const isPending = (entry) => emailScheduleStatus(entry) === 'Scheduled';
+
+export const audienceLabel = (entry) => (entry.audience === 'limit' ? `Up to ${entry.limit} panelists` : 'All eligible panelists');
+
+const scheduleView = (entry) => ({ templateName: entry.templateName, sendAt: formatDateTime(entry.sendAt), audience: audienceLabel(entry) });
 
 // ---------- public API ----------
 
@@ -295,6 +333,8 @@ export const surveyApi = {
         partners: [],
         hits: [],
         testUsers: [],
+        emailTemplates: [],
+        emailSchedules: [],
         changeLog: [],
       };
       log(survey, { who, action: 'create', target: survey.projectName });
@@ -318,20 +358,22 @@ export const surveyApi = {
         if (existing) {
           const prev = clone(existing);
           Object.assign(existing, pickChild(c));
-          logDiffs(survey, who, childNameOf(survey, existing), diff(CHILD_FIELD_LABELS, prev, existing));
+          logDiffs(survey, who, childNameOf(survey, existing), diff(CHILD_FIELD_LABELS, prev, existing), existing.code);
           kept.push(existing);
         } else {
           const child = newChild(c.code, { ...pickChild(c), id: uuid() });
           kept.push(child);
-          log(survey, { who, action: 'create', target: childNameOf(survey, child) });
+          log(survey, { who, action: 'create', target: childNameOf(survey, child), code: child.code });
         }
       });
       survey.children
         .filter((c) => !kept.includes(c))
         .forEach((c) => {
-          log(survey, { who, action: 'delete', target: childNameOf(survey, c) });
+          log(survey, { who, action: 'delete', target: childNameOf(survey, c), code: c.code });
           survey.hits = survey.hits.filter((h) => h[HIT.CODE] !== c.code);
           survey.testUsers = survey.testUsers.filter((t) => t.code !== c.code);
+          survey.emailTemplates = survey.emailTemplates.filter((t) => t.code !== c.code);
+          survey.emailSchedules = survey.emailSchedules.filter((e) => e.code !== c.code);
           survey.partners.forEach((p) => {
             if (Array.isArray(p.markets)) p.markets = p.markets.filter((m) => m !== c.code);
           });
@@ -351,7 +393,13 @@ export const surveyApi = {
         if (!child) throw new ApiError('Child survey not found.', { status: 404 });
         const from = child.status;
         child.status = status;
-        log(survey, { who, action: 'status_change', target: childNameOf(survey, child), changes: [{ field: 'Survey Status', from, to: status }] });
+        log(survey, {
+          who,
+          action: 'status_change',
+          target: childNameOf(survey, child),
+          code: child.code,
+          changes: [{ field: 'Survey Status', from, to: status }],
+        });
       } else {
         const from = survey.status;
         survey.status = status;
@@ -362,6 +410,7 @@ export const surveyApi = {
               who,
               action: 'status_change',
               target: childNameOf(survey, c),
+              code: c.code,
               changes: [{ field: 'Survey Status', from: c.status, to: status }],
             });
             c.status = status;
@@ -450,6 +499,124 @@ export const surveyApi = {
       survey.hits.push([ts, child.code, 'T', 'S', null, 0]);
       persist();
       return clone(user);
+    }),
+
+  // data.id present = update. Templates belong to one child project (market).
+  saveEmailTemplate: (surveyId, code, data, who) =>
+    request((state) => {
+      const survey = findSurvey(state, surveyId);
+      const child = findChild(survey, code);
+      const name = String(data.name || '').trim();
+      const subject = String(data.subject || '').trim();
+      const body = String(data.body || '');
+      if (!name) throw new ApiError('Template name is required.', { field: 'name' });
+      if (!subject) throw new ApiError('Subject is required.', { field: 'subject' });
+      if (!body.trim()) throw new ApiError('Body is required.', { field: 'body' });
+      if (survey.emailTemplates.some((t) => t.code === code && t.id !== data.id && t.name.toLowerCase() === name.toLowerCase())) {
+        throw new ApiError(`A template named "${name}" already exists for this market.`, { status: 409, field: 'name' });
+      }
+      const now = new Date().toISOString();
+      const target = `${childNameOf(survey, child)} / Email template "${name}"`;
+      let template;
+      if (data.id) {
+        template = survey.emailTemplates.find((t) => t.id === data.id && t.code === code);
+        if (!template) throw new ApiError('Template not found. It may have been deleted.', { status: 404 });
+        if (template.active && !data.active && survey.emailSchedules.some((e) => e.templateId === template.id && isPending(e))) {
+          throw new ApiError('This template is used by a scheduled email. Cancel that email before deactivating the template.', { field: 'active' });
+        }
+        const prev = clone(template);
+        Object.assign(template, { name, subject, body, active: !!data.active, updatedAt: now });
+        const changes = diff(TEMPLATE_LABELS, prev, template);
+        if (changes.length) log(survey, { who, action: 'update', target, code, changes });
+        survey.emailSchedules.forEach((e) => {
+          if (e.templateId === template.id && isPending(e)) e.templateName = name;
+        });
+      } else {
+        template = { id: uuid(), code, name, subject, body, active: !!data.active, createdAt: now, updatedAt: now };
+        survey.emailTemplates.push(template);
+        log(survey, { who, action: 'create', target, code });
+      }
+      persist();
+      return clone(template);
+    }),
+
+  deleteEmailTemplate: (surveyId, templateId, who) =>
+    request((state) => {
+      const survey = findSurvey(state, surveyId);
+      const template = survey.emailTemplates.find((t) => t.id === templateId);
+      if (!template) throw new ApiError('Template not found. It may have been deleted.', { status: 404 });
+      const pending = survey.emailSchedules.filter((e) => e.templateId === templateId && isPending(e)).length;
+      if (pending) {
+        throw new ApiError(`"${template.name}" is used by ${pending} scheduled email(s). Cancel them before deleting the template.`, { status: 409 });
+      }
+      survey.emailTemplates = survey.emailTemplates.filter((t) => t.id !== templateId);
+      const child = survey.children.find((c) => c.code === template.code);
+      log(survey, {
+        who,
+        action: 'delete',
+        target: `${child ? childNameOf(survey, child) : survey.projectName} / Email template "${template.name}"`,
+        code: template.code,
+      });
+      persist();
+      return true;
+    }),
+
+  // data: { id?, templateId, sendAt (ISO), audience: 'all' | 'limit', limit }
+  saveEmailSchedule: (surveyId, code, data, who) =>
+    request((state) => {
+      const survey = findSurvey(state, surveyId);
+      const child = findChild(survey, code);
+      if (!isPanelCountry(code)) throw new ApiError(`${countryName(code)} is not a DataXing panel market, so emails cannot be scheduled.`);
+      if (!child.sendSurvey?.email) throw new ApiError('Email is not enabled for this market. Turn it on under Markets → Send Survey.');
+      const template = survey.emailTemplates.find((t) => t.id === data.templateId && t.code === code);
+      if (!template) throw new ApiError('Choose a template.', { field: 'templateId' });
+      if (!template.active) throw new ApiError(`Template "${template.name}" is inactive.`, { field: 'templateId' });
+      const sendAt = new Date(data.sendAt);
+      if (Number.isNaN(sendAt.getTime())) throw new ApiError('Choose a send date and time.', { field: 'sendAt' });
+      if (sendAt.getTime() <= Date.now()) throw new ApiError('Send time must be in the future.', { field: 'sendAt' });
+      const audience = data.audience === 'limit' ? 'limit' : 'all';
+      const limit = audience === 'limit' ? Number(data.limit) : null;
+      if (audience === 'limit' && (!Number.isInteger(limit) || limit < 1)) {
+        throw new ApiError('Invite limit must be a whole number of at least 1.', { field: 'limit' });
+      }
+      const fields = { templateId: template.id, templateName: template.name, sendAt: sendAt.toISOString(), audience, limit };
+      const target = `${childNameOf(survey, child)} / Email "${template.name}"`;
+      let entry;
+      if (data.id) {
+        entry = survey.emailSchedules.find((e) => e.id === data.id && e.code === code);
+        if (!entry) throw new ApiError('Scheduled email not found. It may have been removed.', { status: 404 });
+        if (!isPending(entry)) throw new ApiError('Only emails that are still scheduled can be edited.', { status: 409 });
+        const prev = scheduleView(entry);
+        Object.assign(entry, fields);
+        const changes = diff(SCHEDULE_LABELS, prev, scheduleView(entry));
+        if (changes.length) log(survey, { who, action: 'update', target, code, changes });
+      } else {
+        entry = { id: uuid(), code, ...fields, status: 'Scheduled', createdAt: new Date().toISOString(), createdBy: who };
+        survey.emailSchedules.push(entry);
+        log(survey, { who, action: 'create', target: `${target} (sends ${formatDateTime(entry.sendAt)})`, code });
+      }
+      persist();
+      return clone(entry);
+    }),
+
+  cancelEmailSchedule: (surveyId, scheduleId, who) =>
+    request((state) => {
+      const survey = findSurvey(state, surveyId);
+      const entry = survey.emailSchedules.find((e) => e.id === scheduleId);
+      if (!entry) throw new ApiError('Scheduled email not found. It may have been removed.', { status: 404 });
+      if (!isPending(entry)) throw new ApiError('This email was already sent or cancelled.', { status: 409 });
+      entry.status = 'Cancelled';
+      entry.cancelledAt = new Date().toISOString();
+      const child = survey.children.find((c) => c.code === entry.code);
+      log(survey, {
+        who,
+        action: 'status_change',
+        target: `${child ? childNameOf(survey, child) : survey.projectName} / Email "${entry.templateName}"`,
+        code: entry.code,
+        changes: [{ field: 'Email Status', from: 'Scheduled', to: 'Cancelled' }],
+      });
+      persist();
+      return true;
     }),
 };
 

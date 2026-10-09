@@ -8,3 +8,5 @@ export const createSurveyPath = ({ cloneFrom, market } = {}) => {
   const qs = q.toString();
   return `${SURVEYS_PATH}/new${qs ? `?${qs}` : ''}`;
 };
+// Child project (one market of a survey) workspace.
+export const childPath = (id, code, section = '') => `${SURVEYS_PATH}/${id}/child/${code}${section ? `/${section}` : ''}`;

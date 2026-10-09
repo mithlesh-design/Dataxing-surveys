@@ -108,3 +108,24 @@ export const validatePartner = (p, { childCodes, questionIds }) => {
     e.prescreenQuestionIds = 'Tick at least one question.';
   return e;
 };
+
+export const validateEmailTemplate = (t) => {
+  const e = {};
+  if (!t.name.trim()) e.name = 'Template name is required.';
+  else if (t.name.trim().length > 60) e.name = 'Maximum 60 characters.';
+  if (!t.subject.trim()) e.subject = 'Subject is required.';
+  else if (t.subject.trim().length > 150) e.subject = 'Maximum 150 characters.';
+  if (!t.body.trim()) e.body = 'Body is required.';
+  return e;
+};
+
+// `sendAt` is a datetime-local value (local time, "YYYY-MM-DDTHH:mm").
+export const validateEmailSchedule = (s) => {
+  const e = {};
+  if (!s.templateId) e.templateId = 'Choose a template.';
+  const at = s.sendAt ? new Date(s.sendAt) : null;
+  if (!at || Number.isNaN(at.getTime())) e.sendAt = 'Choose a send date and time.';
+  else if (at.getTime() <= Date.now()) e.sendAt = 'Send time must be in the future.';
+  if (s.audience === 'limit' && (!isInt(s.limit) || Number(s.limit) < 1)) e.limit = 'Enter a whole number of at least 1.';
+  return e;
+};

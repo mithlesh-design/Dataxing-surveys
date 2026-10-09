@@ -13,7 +13,7 @@ const URL_FIELDS = [
   ['qualityTerminateUrl', 'Quality Terminate URL'],
 ];
 
-const initialFrom = (directory, row) =>
+const initialFrom = (directory, row, defaultMarkets) =>
   row
     ? {
         completedUrl: row.completedUrl,
@@ -39,15 +39,16 @@ const initialFrom = (directory, row) =>
         vendorCpi: '',
         prescreenVisibility: false,
         prescreenQuestionIds: [],
-        markets: 'all',
+        markets: defaultMarkets,
         verisoul: false,
         status: 'Test',
       };
 
 // Partner configuration form (full page: workspace Partners › Add / Edit partner).
-export default function PartnerForm({ survey, directory, row, onSaved, onCancel, onDirtyChange }) {
+// `defaultMarkets` is the market assignment for a new partner: 'all' or a list of market codes.
+export default function PartnerForm({ survey, directory, row, onSaved, onCancel, onDirtyChange, defaultMarkets = 'all' }) {
   const { toast, currentUser } = useApp();
-  const initial = useMemo(() => initialFrom(directory, row), [directory, row]);
+  const initial = useMemo(() => initialFrom(directory, row, defaultMarkets), [directory, row, defaultMarkets]);
   const [form, setForm] = useState(initial);
   const [touched, setTouched] = useState({});
   const [showAll, setShowAll] = useState(false);
