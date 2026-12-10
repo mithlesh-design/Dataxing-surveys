@@ -54,6 +54,9 @@ export const selectStyles = (hasError = false) => ({
     '&:hover': { borderColor: hasError ? '#dc3545' : state.isFocused ? '#80bdff' : '#b8bfc6' },
     fontSize: 15,
   }),
+  // Text starts 13px inside the outer edge, like .form-control. The arrow ends 13px from the right edge too:
+  // 8px indicator padding + 4px of whitespace inside react-select's 20px chevron icon + the 1px border.
+  valueContainer: (base) => ({ ...base, padding: '2px 10px' }),
   placeholder: (base) => ({ ...base, color: '#6c757d' }),
   menu: (base) => ({ ...base, zIndex: 30, fontSize: 15 }),
   menuPortal: (base) => ({ ...base, zIndex: 2000 }),

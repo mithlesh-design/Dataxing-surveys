@@ -1,0 +1,346 @@
+/* Bidding module. Every rule is scoped to .dx-bid-* classes; shared look comes from app.css. */
+
+/* ---------- Bids Q ---------- */
+.dx-bid-title-actions {
+  gap: 8px;
+}
+.dx-bid-table td {
+  vertical-align: middle;
+}
+.dx-bid-code {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dx-bid-client-cell {
+  min-width: 260px;
+  max-width: 460px;
+}
+.dx-bid-client {
+  font-weight: 600;
+}
+.dx-bid-subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dx-muted);
+}
+.dx-bid-subnote {
+  font-size: 11px;
+  color: var(--dx-muted);
+}
+
+.dx-bid-segment {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 10px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  vertical-align: 1px;
+  background: #f1f3f5;
+  color: #495057;
+}
+.dx-bid-segment-b2b {
+  background: #e7f1ff;
+  color: #0b5ed7;
+}
+.dx-bid-segment-b2c {
+  background: #e6f6ec;
+  color: #157347;
+}
+
+.dx-bid-tat {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dx-bid-tat-ok {
+  background: #e9f7ef;
+  color: #1e7e34;
+}
+.dx-bid-tat-warn {
+  background: #fff4d6;
+  color: #8a6100;
+}
+.dx-bid-tat-late {
+  background: #fdecee;
+  color: #b02a37;
+}
+.dx-bid-tat-done {
+  background: #f1f3f5;
+  color: #495057;
+}
+.dx-bid-tat-muted {
+  color: var(--dx-muted);
+  padding-left: 0;
+}
+
+/* status reason (under the table dropdown, or a badge in the header) */
+.dx-bid-reason-text {
+  display: block;
+  margin-top: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 11px;
+  color: var(--dx-muted);
+  text-align: left;
+  cursor: pointer;
+}
+.dx-bid-reason-text:hover,
+.dx-bid-reason-text:focus-visible {
+  color: var(--dx-text);
+  text-decoration: underline;
+}
+.dx-bid-reason-badge {
+  font-weight: 600;
+}
+.dx-bid-reason-btn {
+  margin-left: 6px;
+  border: 0;
+  cursor: pointer;
+}
+.dx-bid-popover {
+  position: fixed;
+  z-index: 1030;
+  font-size: 13px;
+}
+.dx-bid-popover-title {
+  margin-bottom: 8px;
+  font-weight: 700;
+}
+
+/* ---------- Bid Email ---------- */
+.dx-bid-title-icon {
+  vertical-align: -3px;
+  color: var(--dx-muted);
+}
+.dx-bid-mail {
+  padding: 16px 0;
+  border-bottom: 1px solid #eef0f2;
+}
+.dx-bid-mail-head {
+  display: flex;
+  gap: 10px;
+}
+.dx-bid-avatar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #6c757d;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+.dx-bid-mail-out .dx-bid-avatar {
+  background: var(--dx-red);
+}
+.dx-bid-mail-who {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  word-break: break-word;
+}
+.dx-bid-mail-meta {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--dx-muted);
+}
+.dx-bid-mail-meta dt,
+.dx-bid-mail-meta dd {
+  display: inline;
+  margin: 0;
+  font-weight: 400;
+}
+.dx-bid-mail-meta dt {
+  font-weight: 600;
+}
+.dx-bid-mail-subject {
+  margin: 12px 0 6px 46px;
+  font-weight: 700;
+}
+.dx-bid-mail-body {
+  margin-left: 46px;
+  font-size: 14px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.dx-bid-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 0 46px;
+}
+.dx-bid-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 10px;
+  border: 1px solid var(--dx-border);
+  border-radius: 14px;
+  background: #f8f9fa;
+  font-size: 12px;
+}
+.dx-bid-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dx-bid-reply-actions,
+.dx-bid-composer {
+  padding-top: 16px;
+}
+.dx-bid-composer .dx-field label {
+  font-size: 13px;
+}
+.dx-bid-composer-body {
+  font-size: 14px;
+  line-height: 1.5;
+}
+.dx-bid-composer-top,
+.dx-bid-composer-actions {
+  gap: 8px;
+}
+@media (max-width: 575.98px) {
+  .dx-bid-mail-subject,
+  .dx-bid-mail-body,
+  .dx-bid-attachments {
+    margin-left: 0;
+  }
+}
+
+.dx-bid-facts {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: 10px 10px;
+  margin: 0;
+  font-size: 14px;
+  align-items: center;
+}
+.dx-bid-facts dt {
+  font-weight: 600;
+  color: #495057;
+}
+.dx-bid-facts dd {
+  margin: 0;
+}
+.dx-bid-facts .dx-status-select {
+  height: 32px;
+}
+
+/* ---------- Specs ---------- */
+.dx-bid-spec-controls {
+  gap: 12px 20px;
+}
+.dx-bid-rate-select {
+  min-width: 140px;
+}
+.dx-bid-fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.dx-bid-matrix th,
+.dx-bid-matrix td {
+  min-width: 170px;
+  vertical-align: middle;
+}
+.dx-bid-matrix .dx-bid-spec-col {
+  min-width: 190px;
+  background: #f8f9fa;
+}
+.dx-bid-col-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dx-bid-col-index {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--dx-muted);
+}
+.dx-bid-col-remove {
+  flex-shrink: 0;
+  font-size: 20px;
+}
+.dx-bid-col-remove:disabled {
+  opacity: 0.2;
+  cursor: not-allowed;
+}
+.dx-bid-spec-label {
+  font-weight: 700;
+}
+.dx-bid-spec-label small {
+  display: block;
+  font-weight: 400;
+  color: var(--dx-muted);
+}
+.dx-bid-cpi-row td,
+.dx-bid-cpi-row .dx-bid-spec-col {
+  background: #fff4f4;
+}
+.dx-bid-cpi-row .dx-bid-spec-label {
+  color: var(--dx-red);
+}
+.dx-bid-cpi-input {
+  font-weight: 700;
+}
+.dx-bid-cpi-hint {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--dx-muted);
+}
+.dx-bid-cpi-reset {
+  font-size: 11px;
+  vertical-align: baseline;
+}
+.dx-bid-grand-total td,
+.dx-bid-grand-total th {
+  color: var(--dx-red);
+  font-size: 15px;
+}
+.dx-bid-savebar-actions {
+  gap: 8px;
+}
+
+.dx-bid-rate-grid td.dx-bid-rate-used {
+  background: #fff6cc;
+  font-weight: 700;
+}
+
+/* ---------- Project ---------- */
+.dx-bid-order-form {
+  scroll-margin-top: 16px;
+}
+.dx-bid-queue td {
+  vertical-align: middle;
+}
+.dx-bid-queue-own td {
+  background: #f8f9fa;
+}
+.dx-bid-assign {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dx-bid-assign .dx-status-cell {
+  flex: 1;
+}
+.dx-bid-assign .dx-status-select {
+  height: 32px;
+}

@@ -1,0 +1,65 @@
+import { BID_CODE_TAG, BID_STATUS, BID_TAT_HOURS } from './constants';
+
+const pad2 = (n) => String(n).padStart(2, '0');
+
+// "18 DXD 12345" for a bid received on the 18th with running number 12345.
+export const formatBidCode = (receivedAt, number) => `${pad2(new Date(receivedAt).getDate())} ${BID_CODE_TAG} ${number}`;
+
+export const formatUsd = (value) =>
+  `$${(Number.isFinite(value) ? value : 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+export const formatDuration = (ms) => {
+  const mins = Math.max(0, Math.round(ms / 60000));
+  if (mins < 60) return `${mins}m`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h < 24) return m ? `${h}h ${m}m` : `${h}h`;
+  const d = Math.floor(h / 24);
+  const rh = h % 24;
+  return rh ? `${d}d ${rh}h` : `${d}d`;
+};
+
+/**
+ * Turnaround of a bid against the response target.
+ * tone: ok / warn (past half the target) / late (past the target) / done (quote sent) / muted (closed without a quote).
+ */
+export const turnaround = (bid, now = Date.now()) => {
+  const received = new Date(bid.receivedAt).getTime();
+  if (bid.submittedAt) {
+    return { label: `Quoted in ${formatDuration(new Date(bid.submittedAt).getTime() - received)}`, tone: 'done' };
+  }
+  if (bid.status !== BID_STATUS.IN_PROGRESS) return { label: 'Closed without quote', tone: 'muted' };
+  const elapsed = now - received;
+  const target = BID_TAT_HOURS * 3600000;
+  if (elapsed >= target) return { label: `Overdue · open ${formatDuration(elapsed)}`, tone: 'late' };
+  return { label: `Open ${formatDuration(elapsed)}`, tone: elapsed >= target / 2 ? 'warn' : 'ok' };
+};
+
+export const statusText = (status, reason) => (reason ? `${status} (${reason})` : status);
+
+const EMAIL_RE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
+export const isEmail = (value) => EMAIL_RE.test(String(value || '').trim());
+
+// "a@x.com, b@y.com; c@z.com" -> ['a@x.com', 'b@y.com', 'c@z.com']
+export const parseEmailList = (value) =>
+  String(value || '')
+    .split(/[,;]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+export const emailListError = (value, { required = false } = {}) => {
+  const list = parseEmailList(value);
+  if (!list.length) return required ? 'Enter at least one email address.' : '';
+  const bad = list.find((e) => !isEmail(e));
+  return bad ? `"${bad}" is not a valid email address.` : '';
+};
+
+export const initials = (name) =>
+  String(name || '?')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0].toUpperCase())
+    .join('');
+
+export const formatBytes = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);

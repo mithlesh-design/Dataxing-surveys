@@ -35,6 +35,49 @@ textarea {
   font-family: inherit;
 }
 
+/* Dropdowns: every <select> draws its own arrow, inset from the right edge by the same gap the text has on
+   the left (--dx-select-x), instead of the browser arrow hugging the right border. */
+select {
+  --dx-select-x: 0.75rem;
+  --dx-select-arrow: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3e%3cpath fill='none' stroke='%23495057' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' d='M1 1l4 4 4-4'/%3e%3c/svg%3e");
+}
+select.form-control-sm,
+.input-group-sm > select.form-control {
+  --dx-select-x: 0.5rem;
+}
+select.form-control-lg,
+.input-group-lg > select.form-control {
+  --dx-select-x: 1rem;
+}
+.dx-header-select {
+  --dx-select-x: 6px;
+}
+.dx-plain-select {
+  --dx-select-x: 8px;
+}
+select:not([multiple]):not([size]) {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  padding-left: var(--dx-select-x);
+  padding-right: calc(var(--dx-select-x) + 10px + 0.5rem);
+  background-image: var(--dx-select-arrow);
+  background-repeat: no-repeat;
+  background-position: right var(--dx-select-x) center;
+  background-size: 10px 6px;
+}
+select:not([multiple]):not([size])::-ms-expand {
+  display: none;
+}
+/* Invalid: Bootstrap's error icon sits just left of the arrow (Bootstrap alone would replace the arrow). */
+select.form-control.is-invalid:not([multiple]):not([size]) {
+  padding-right: calc(var(--dx-select-x) * 2 + 10px + 0.5rem + 0.75em + 0.375rem) !important;
+  background-image: var(--dx-select-arrow),
+    url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23dc3545' viewBox='0 0 12 12'%3e%3ccircle cx='6' cy='6' r='4.5'/%3e%3cpath stroke-linejoin='round' d='M5.8 3.6h.4L6 6.5z'/%3e%3ccircle cx='6' cy='8.2' r='.6' fill='%23dc3545' stroke='none'/%3e%3c/svg%3e");
+  background-position: right var(--dx-select-x) center, right calc(var(--dx-select-x) + 10px + 0.5rem) center;
+  background-size: 10px 6px, calc(0.75em + 0.375rem) calc(0.75em + 0.375rem);
+}
+
 .btn {
   font-family: 'Mulish', sans-serif;
 }

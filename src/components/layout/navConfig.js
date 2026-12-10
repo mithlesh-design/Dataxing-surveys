@@ -3,6 +3,7 @@ export const NAV_ITEMS = [
   { label: 'Dashboard', icon: 'dashboard' },
   // Schedule Survey + Surveys are one module: scheduling, setup, testing and fieldwork live in each survey's workspace.
   { label: 'Surveys', icon: 'listAlt', path: '/admin/surveys' },
+  { label: 'Bidding', icon: 'gavel', path: '/admin/bidding' },
   { label: 'Partners', icon: 'business' },
   { label: 'Clients', icon: 'peopleOutline' },
   { label: 'Survey Overview', icon: 'dashboard' },
