@@ -1,9 +1,18 @@
+import { useMemo } from 'react';
 import Icon from '../../components/Icons';
 import { formatDateTime } from '../../utils/format';
 import { BIDS_INBOX } from '../constants';
 import { formatBytes, initials } from '../format';
+import { sanitizeEmailHtml } from '../quoteEmail';
 
-function Message({ message }) {
+// HTML emails are shown sanitised; older emails that only have plain text keep their line breaks.
+function MessageBody({ message }) {
+  const html = useMemo(() => (message.html ? sanitizeEmailHtml(message.html) : ''), [message.html]);
+  if (!html) return <div className="dx-bid-mail-body">{message.body}</div>;
+  return <div className="dx-bid-mail-body dx-bid-mail-html" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+function Message({ message, onForward }) {
   const out = message.direction === 'out';
   return (
     <article className={`dx-bid-mail ${out ? 'dx-bid-mail-out' : ''}`}>
@@ -19,9 +28,23 @@ function Message({ message }) {
                 <span className="text-muted"> &lt;{message.from.email}&gt;</span>
               )}
             </span>
-            <time className="text-muted small" dateTime={message.at}>
-              {formatDateTime(message.at)}
-            </time>
+            <span className="d-inline-flex align-items-center dx-bid-mail-when">
+              <time className="text-muted small" dateTime={message.at}>
+                {formatDateTime(message.at)}
+              </time>
+              {onForward ? (
+                <button
+                  type="button"
+                  className="btn btn-link btn-sm dx-bid-mail-forward"
+                  onClick={() => onForward(message)}
+                  title="Forward this email"
+                  aria-label={`Forward the email from ${message.from.name || message.from.email}, ${formatDateTime(message.at)}`}
+                >
+                  <Icon name="forward" size={15} className="mr-1" />
+                  Forward
+                </button>
+              ) : null}
+            </span>
           </div>
           <dl className="dx-bid-mail-meta">
             <div>
@@ -29,7 +52,7 @@ function Message({ message }) {
             </div>
             {message.cc.length ? (
               <div>
-                <dt>CC:</dt> <dd>{message.cc.join(', ')}</dd>
+                <dt>Cc:</dt> <dd>{message.cc.join(', ')}</dd>
               </div>
             ) : null}
             {out && message.sentBy ? (
@@ -41,7 +64,7 @@ function Message({ message }) {
         </div>
       </header>
       <div className="dx-bid-mail-subject">{message.subject}</div>
-      <div className="dx-bid-mail-body">{message.body}</div>
+      <MessageBody message={message} />
       {message.attachments.length ? (
         <ul className="dx-bid-attachments list-unstyled mb-0" aria-label="Attachments">
           {message.attachments.map((a) => (
@@ -57,8 +80,9 @@ function Message({ message }) {
   );
 }
 
-// The bid's email conversation as synced from the sales inbox, oldest first.
-export default function EmailThread({ bid, footer }) {
+// The bid's email conversation as synced from the sales inbox, oldest first. `onForward(message)` adds a
+// Forward action to every email.
+export default function EmailThread({ bid, footer, onForward }) {
   return (
     <div className="card dx-inner-card mb-4">
       <div className="card-body">
@@ -72,7 +96,7 @@ export default function EmailThread({ bid, footer }) {
           </small>
         </div>
         {bid.thread.map((m) => (
-          <Message key={m.id} message={m} />
+          <Message key={m.id} message={m} onForward={onForward} />
         ))}
         {footer}
       </div>

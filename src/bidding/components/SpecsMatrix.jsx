@@ -2,7 +2,7 @@ import Select from 'react-select';
 import { COUNTRIES, countryName } from '../../data/constants';
 import { selectPortalProps, selectStyles } from '../../components/ui/FormBits';
 import { formatUsd } from '../format';
-import { SPEC_ROWS, customRowType, hasPricingRows, lineTotal, newMarket, specsTotal, subtotal, suggestedCpiFor } from '../specs';
+import { SPEC_ROWS, customRowType, hasPricingRows, lineTotal, newMarket, quotedServices, sampleTotal, subtotal, suggestedCpiFor } from '../specs';
 
 const MARKET_OPTIONS = COUNTRIES.map((c) => ({ value: c.code, label: `${c.name} (${c.code})` }));
 const OPTION_BY_CODE = Object.fromEntries(MARKET_OPTIONS.map((o) => [o.value, o]));
@@ -444,9 +444,9 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, o
           </tr>
           <tr className="dx-total-row dx-bid-grand-total">
             <th scope="row" className="dx-bid-spec-col">
-              Total Bid Value (USD)
+              {quotedServices(specs).length ? 'Sample Total (USD)' : 'Total Bid Value (USD)'}
             </th>
-            <td colSpan={colCount}>{formatUsd(specsTotal(specs))}</td>
+            <td colSpan={colCount}>{formatUsd(sampleTotal(specs))}</td>
           </tr>
         </tfoot>
       </table>

@@ -10,11 +10,13 @@
 //     markets: [{ code, n, cpi, cpiManual }], // N and CPI belong to each selected market
 //     custom: { [rowId]: value },             // values of the custom rows
 //   }],
+//   fieldworkDays,                            // optional free text such as "5–7", shown as FW Days in the quote
+//   services: [{ id, name, cost, timeline, note }], // optional additional services (programming, hosting...)
 // }
 import { uuid } from '../utils/ids';
 import { COUNTRIES, countryName } from '../data/constants';
 import { DEFAULT_RATE_CARD, suggestCpi } from './rateCards';
-import { MAX_CUSTOM_ROWS, MAX_TARGET_GROUPS, SEGMENTS } from './constants';
+import { MAX_CUSTOM_ROWS, MAX_FIELDWORK_LENGTH, MAX_SERVICES, MAX_TARGET_GROUPS, SEGMENTS } from './constants';
 import { formatUsd } from './format';
 
 // Built-in rows. LOI and IR belong to the target group; N and CPI to each of its markets.
@@ -56,7 +58,16 @@ export const newCustomRow = (type) => {
   return { id: uuid(), type: t.type, label: t.defaultLabel, include: true };
 };
 
-export const emptySpecs = () => ({ rateCardId: DEFAULT_RATE_CARD, include: { ...DEFAULT_INCLUDE }, rows: [], columns: [newTargetGroup(1)] });
+export const newService = (values = {}) => ({ id: uuid(), name: '', cost: '', timeline: '', note: '', ...values });
+
+export const emptySpecs = () => ({
+  rateCardId: DEFAULT_RATE_CARD,
+  include: { ...DEFAULT_INCLUDE },
+  rows: [],
+  columns: [newTargetGroup(1)],
+  fieldworkDays: '',
+  services: [],
+});
 
 const str = (v) => (v === null || v === undefined ? '' : String(v));
 
@@ -80,7 +91,13 @@ export const normalizeColumn = (c, rows = []) => ({
   custom: Object.fromEntries(rows.map((r) => [r.id, str(c.custom?.[r.id])])),
 });
 
+export const normalizeService = (s) => ({ id: str(s.id), name: str(s.name), cost: str(s.cost), timeline: str(s.timeline), note: str(s.note) });
+
+// A service row nothing was typed into; it is dropped when the specs are saved.
+export const isBlankService = (s) => ![s.name, s.cost, s.timeline, s.note].some((v) => str(v).trim());
+
 // Editable specs for a bid (the bid's segment is edited together with its specs).
+// Bids saved before fieldwork days and services existed get empty values.
 export const specsFromBid = (bid) => {
   const rows = (bid.specs?.rows || []).map(normalizeRow);
   return {
@@ -89,6 +106,8 @@ export const specsFromBid = (bid) => {
     include: { ...DEFAULT_INCLUDE, ...(bid.specs?.include || {}) },
     rows,
     columns: (bid.specs?.columns || []).map((c) => normalizeColumn(c, rows)),
+    fieldworkDays: str(bid.specs?.fieldworkDays),
+    services: (bid.specs?.services || []).map(normalizeService),
   };
 };
 
@@ -146,14 +165,32 @@ export const adjustmentLabel = ({ row, value }) => {
 
 export const lineTotal = (col, specs) => Math.max(0, subtotal(col, specs) + adjustments(col, specs).reduce((sum, a) => sum + a.amount, 0));
 
-export const specsTotal = (specs) => specs.columns.reduce((sum, c) => sum + lineTotal(c, specs), 0);
+// Sample cost: every target group's line total (the "Total" of the quote's first table).
+export const sampleTotal = (specs) => specs.columns.reduce((sum, c) => sum + lineTotal(c, specs), 0);
+
+const serviceCost = (s) => {
+  const v = num(str(s.cost).trim());
+  return Number.isFinite(v) && v >= 0 ? v : NaN;
+};
+
+// Additional services that can be quoted: named, with a valid cost.
+export const quotedServices = (specs) =>
+  (specs.services || [])
+    .filter((s) => str(s.name).trim() && Number.isFinite(serviceCost(s)))
+    .map((s) => ({ id: s.id, name: str(s.name).trim(), cost: serviceCost(s), timeline: str(s.timeline).trim(), note: str(s.note).trim() }));
+
+export const servicesTotal = (specs) => quotedServices(specs).reduce((sum, s) => sum + s.cost, 0);
+
+// Bid value: sample cost plus additional services (the quote's Grand Total).
+export const specsTotal = (specs) => sampleTotal(specs) + servicesTotal(specs);
 
 export const hasPricingRows = (specs) => specs.rows.some((r) => customRowType(r.type).pricing);
 
 // ---------- validation ----------
 
 /**
- * Field errors: { [columnId]: { field: message } } plus { 'row:<id>': { label } } for unnamed custom rows.
+ * Field errors: { [columnId]: { field: message } } plus { 'row:<id>': { label } } for unnamed custom rows
+ * and { 'service:<id>': { name, cost } } for additional services.
  * Column fields are 'label', 'loi', 'ir', 'markets', 'n:<market>', 'cpi:<market>' and 'row:<rowId>'.
  * Values that are filled in must always be valid; `complete` also requires LOI, IR, a market and N / CPI
  * for every market (needed to raise an order). Custom rows are always optional.
@@ -191,6 +228,14 @@ export const validateSpecs = (specs, { complete = false } = {}) => {
     });
     if (Object.keys(e).length) errors[c.id] = e;
   });
+  (specs.services || []).forEach((s) => {
+    if (isBlankService(s)) return;
+    const e = {};
+    if (!str(s.name).trim()) e.name = 'Name the service';
+    if (str(s.cost).trim() === '') e.cost = 'Enter a cost';
+    else if (!Number.isFinite(serviceCost(s))) e.cost = '0 or more';
+    if (Object.keys(e).length) errors[`service:${s.id}`] = e;
+  });
   return errors;
 };
 
@@ -204,6 +249,8 @@ export const specsShapeError = (specs) => {
   if (!Array.isArray(specs.columns) || specs.columns.length === 0) return 'Add at least one target group.';
   if (specs.columns.length > MAX_TARGET_GROUPS) return `Up to ${MAX_TARGET_GROUPS} target groups are allowed.`;
   if (specs.rows.length > MAX_CUSTOM_ROWS) return `Up to ${MAX_CUSTOM_ROWS} extra rows are allowed.`;
+  if ((specs.services || []).length > MAX_SERVICES) return `Up to ${MAX_SERVICES} additional services are allowed.`;
+  if (str(specs.fieldworkDays).length > MAX_FIELDWORK_LENGTH) return `Fieldwork days can be up to ${MAX_FIELDWORK_LENGTH} characters.`;
   for (const c of specs.columns) {
     const codes = c.markets.map((m) => m.code);
     if (codes.some((code) => !COUNTRY_CODES.has(code))) return 'Unknown market.';
@@ -238,7 +285,8 @@ const fmtNumber = (v) => (Number.isFinite(v) ? v.toLocaleString('en-US') : '—'
 export const signedUsd = (amount) => `${amount < 0 ? '-' : '+'}${formatUsd(Math.abs(amount))}`;
 
 /**
- * Plain-text pricing table for the reply email: one line per market of each target group, then the group's
+ * Plain-text pricing table, used for the demo emails that were "sent" before HTML quotes existed
+ * (new quotes are HTML, see quoteEmail.js): one line per market of each target group, then the group's
  * fees and discounts and its notes. Rows unticked in the matrix are left out (fees and discounts always show,
  * as they change the total). Only markets with both N and CPI are quoted. Returns '' when nothing can be quoted.
  */

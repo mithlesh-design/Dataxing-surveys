@@ -16,6 +16,7 @@ import ScheduleTab from './pages/surveys/workspace/ScheduleTab';
 import EmailTemplateFormPage from './pages/surveys/workspace/EmailTemplateFormPage';
 import EmailScheduleFormPage from './pages/surveys/workspace/EmailScheduleFormPage';
 import { biddingRoutes } from './bidding/biddingRoutes';
+import { ordersRoutes } from './orders/ordersRoutes';
 
 // Tabs shared by the parent survey workspace and the child project (one market) workspace.
 const sharedTabs = [
@@ -61,6 +62,8 @@ const router = createHashRouter([
       },
       // Bidding module: Bids Q, Create Bid and the bid detail workspace.
       ...biddingRoutes,
+      // Orders module: orders raised from Bidding, PM assignment and time to assign.
+      ...ordersRoutes,
       // Legacy entry point: Schedule Survey is now part of Surveys.
       { path: 'schedule-survey', element: <Navigate to="/admin/surveys" replace /> },
       { path: '*', element: <Navigate to="surveys" replace /> },

@@ -5,7 +5,9 @@ import { formatDateTime } from '../../utils/format';
 import { useApp } from '../../context/AppContext';
 import { biddingApi } from '../api/biddingApi';
 import { ORDER_TYPES, PM_INBOX, UNASSIGNED } from '../constants';
+import { durationLabel } from '../orders';
 import { bidPath } from '../paths';
+import { orderPath } from '../../orders/paths';
 
 function AssignmentCell({ order, onChanged }) {
   const { toast, currentUser } = useApp();
@@ -71,7 +73,11 @@ export default function OrderQueue({ orders, currentBidId, highlightId, onChange
           {orders.map((o, i) => (
             <tr key={o.id} className={o.id === highlightId ? 'dx-row-highlight' : o.bidId === currentBidId ? 'dx-bid-queue-own' : ''}>
               <td>{i + 1}</td>
-              <td className="text-nowrap font-weight-bold">{o.projectId}</td>
+              <td className="text-nowrap font-weight-bold">
+                <Link to={orderPath(o.projectId)} title={`Open ${o.projectId} in Orders`}>
+                  {o.projectId}
+                </Link>
+              </td>
               <td className="text-nowrap">
                 {o.bidId === currentBidId ? o.bidCode : <Link to={bidPath(o.bidId, 'project')}>{o.bidCode}</Link>}
               </td>
@@ -83,7 +89,12 @@ export default function OrderQueue({ orders, currentBidId, highlightId, onChange
                 <AssignmentCell order={o} onChanged={onChanged} />
               </td>
               <td className="text-nowrap">{formatDateTime(o.receivedAt)}</td>
-              <td className="text-nowrap">{o.assignedAt ? formatDateTime(o.assignedAt) : '—'}</td>
+              <td className="text-nowrap">
+                {o.assignedAt ? formatDateTime(o.assignedAt) : '—'}
+                {o.pmName && Number.isFinite(o.assignDurationMs) ? (
+                  <div className="dx-bid-subnote">Assigned in {durationLabel(o.assignDurationMs)}</div>
+                ) : null}
+              </td>
             </tr>
           ))}
         </tbody>

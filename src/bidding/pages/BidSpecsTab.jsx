@@ -5,7 +5,8 @@ import { useApp } from '../../context/AppContext';
 import AddRowMenu from '../components/AddRowMenu';
 import SpecsMatrix from '../components/SpecsMatrix';
 import RateCardModal from '../components/RateCardModal';
-import { MAX_CUSTOM_ROWS, MAX_TARGET_GROUPS, SEGMENTS } from '../constants';
+import ServicesEditor from '../components/ServicesEditor';
+import { MAX_CUSTOM_ROWS, MAX_FIELDWORK_LENGTH, MAX_TARGET_GROUPS, SEGMENTS } from '../constants';
 import { rateCardById } from '../rateCards';
 import { newCustomRow, newTargetGroup, validateSpecs } from '../specs';
 
@@ -16,7 +17,8 @@ const hasValues = (col) =>
 
 const errorCount = (errors) => Object.values(errors).reduce((sum, e) => sum + Object.keys(e).length, 0);
 
-// Tab 2: segment, the assigned rate card (view only) and the feasibility / pricing matrix.
+// Tab 2: segment, the assigned rate card (view only), fieldwork days, the feasibility / pricing matrix and
+// optional additional services.
 export default function BidSpecsTab() {
   const { basePath, specsDraft: specs, setSpecsDraft, specsDirty, saveSpecs, savingSpecs, discardSpecs, copyQuoteToEmail } = useOutletContext();
   const navigate = useNavigate();
@@ -93,9 +95,15 @@ export default function BidSpecsTab() {
   };
 
   const continueToProject = async () => {
-    if (Object.keys(validateSpecs(specs, { complete: true })).length) {
+    const missing = Object.keys(validateSpecs(specs, { complete: true }));
+    if (missing.length) {
       setShowRequired(true);
-      toast('warning', 'Every target group needs LOI, IR, at least one market, and N and CPI for each of its markets.');
+      toast(
+        'warning',
+        missing.some((k) => !k.startsWith('service:'))
+          ? 'Every target group needs LOI, IR, at least one market, and N and CPI for each of its markets.'
+          : 'Give each additional service a name and a cost, or remove it.',
+      );
       return;
     }
     if (specsDirty) {
@@ -151,6 +159,20 @@ export default function BidSpecsTab() {
                   View Rate Card
                 </button>
               </div>
+              <div>
+                <label htmlFor="spec-fw-days" className="dx-mini-label d-block mb-0">
+                  FW Days <span className="text-muted">(optional)</span>
+                </label>
+                <input
+                  id="spec-fw-days"
+                  className="form-control form-control-sm dx-bid-fw-input"
+                  placeholder="e.g. 5–7"
+                  maxLength={MAX_FIELDWORK_LENGTH}
+                  value={specs.fieldworkDays}
+                  onChange={(e) => set({ fieldworkDays: e.target.value })}
+                  disabled={savingSpecs}
+                />
+              </div>
             </div>
             <button
               type="button"
@@ -164,6 +186,7 @@ export default function BidSpecsTab() {
           </div>
           <small className="text-muted d-block mt-2">
             CPI is suggested from the assigned rate card ({card.name}) using the segment, LOI and IR; type over a CPI to override it.
+            FW Days is shown in the quote's FW Days column and notes.
           </small>
         </div>
       </div>
@@ -191,6 +214,8 @@ export default function BidSpecsTab() {
           </fieldset>
         </div>
       </div>
+
+      <ServicesEditor specs={specs} onChange={setSpecsDraft} errors={errors} disabled={savingSpecs} />
 
       <div className={`dx-savebar ${specsDirty ? 'dirty' : ''}`} role="region" aria-label="Specs actions">
         <div className="dx-savebar-status" aria-live="polite">

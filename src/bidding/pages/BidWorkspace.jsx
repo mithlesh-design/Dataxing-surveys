@@ -10,8 +10,9 @@ import { formatDateTime } from '../../utils/format';
 import { biddingApi } from '../api/biddingApi';
 import BidStatusSelect from '../components/BidStatusSelect';
 import { BIDDING_PATH, bidPath } from '../paths';
-import { buildReply, insertQuote, isReplyDirty } from '../reply';
-import { quoteText, specsFromBid, validateSpecs } from '../specs';
+import { placeQuote, quoteHtml } from '../quoteEmail';
+import { buildReply, isReplyDirty } from '../reply';
+import { specsFromBid, validateSpecs } from '../specs';
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -49,11 +50,16 @@ export default function BidWorkspace() {
   const setBid = useCallback((next) => setState((s) => ({ ...s, bid: next })), []);
   const savedSpecs = useMemo(() => (bid ? specsFromBid(bid) : null), [bid]);
 
-  // Follow the saved specs whenever the draft has no local edits.
+  // Follow the saved specs whenever the draft has no local edits. A segment changed on the Bid details card
+  // also goes into an edited draft, so saving Specs later does not put the old segment back.
   useEffect(() => {
     if (!savedSpecs) return;
-    setSpecsDraft((draft) => (!draft || same(draft, lastSaved.current) ? savedSpecs : draft));
+    const prev = lastSaved.current;
     lastSaved.current = savedSpecs;
+    setSpecsDraft((draft) => {
+      if (!draft || !prev || same(draft, prev)) return savedSpecs;
+      return prev.segment !== savedSpecs.segment ? { ...draft, segment: savedSpecs.segment } : draft;
+    });
   }, [savedSpecs]);
 
   const specsDirty = Boolean(specsDraft && savedSpecs) && !same(specsDraft, savedSpecs);
@@ -98,15 +104,16 @@ export default function BidWorkspace() {
     if (ok) setSpecsDraft(savedSpecs);
   };
 
-  // "Copy to Email" on Specs: puts the pricing table into the reply draft and opens the Bid Email tab.
+  // "Copy to Email" on Specs: puts the quote into the reply draft (replacing a quote already there) and opens
+  // the Bid Email tab.
   const copyQuoteToEmail = () => {
-    const quote = quoteText(specsDraft);
+    const quote = quoteHtml(specsDraft);
     if (!quote) {
       toast('warning', 'Select a market and enter its N, plus LOI and IR (or a manual CPI), for at least one target group first.');
       return;
     }
-    const draft = reply || buildReply('reply', bid, bid.assignedTo || currentUser.name);
-    setReply({ ...draft, body: insertQuote(draft.body, quote, null).body });
+    const draft = reply || buildReply('reply', bid, currentUser.name, specsDraft);
+    setReply({ ...draft, body: placeQuote(draft.body, quote) });
     navigate(`${base}/email`);
     toast('success', 'Quote added to the reply draft.');
   };

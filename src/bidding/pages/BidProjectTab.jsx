@@ -7,9 +7,10 @@ import { countryName } from '../../data/constants';
 import { formatDateTime } from '../../utils/format';
 import { biddingApi } from '../api/biddingApi';
 import OrderQueue from '../components/OrderQueue';
-import { BID_STATUS, ORDER_TYPES, PM_INBOX } from '../constants';
+import { BID_STATUS, MAX_ORDER_NOTES_LENGTH, ORDER_TYPES, PM_INBOX } from '../constants';
+import { ORDERS_PATH } from '../../orders/paths';
 import { formatUsd } from '../format';
-import { isComplete, scopeRows, signedUsd, specsTotal } from '../specs';
+import { isComplete, quotedServices, scopeRows, signedUsd, specsTotal } from '../specs';
 
 const BLANK_ORDER = { orderType: ORDER_TYPES[0].code, notes: '' };
 
@@ -55,6 +56,7 @@ export default function BidProjectTab() {
 
   const scope = scopeRows(savedSpecs);
   const complete = isComplete(savedSpecs);
+  const services = quotedServices(savedSpecs);
   const total = specsTotal(savedSpecs);
   const blocked = !complete || specsDirty;
 
@@ -186,6 +188,22 @@ export default function BidProjectTab() {
                       ))}
                     </tbody>
                   ))}
+                  {services.length ? (
+                    <tbody className="dx-bid-scope-group">
+                      <tr className="dx-bid-scope-extra font-weight-bold">
+                        <td colSpan={7}>Additional services</td>
+                      </tr>
+                      {services.map((sv) => (
+                        <tr key={sv.id}>
+                          <td colSpan={6}>
+                            {sv.name}
+                            {sv.timeline ? <span className="text-muted"> &middot; {sv.timeline}</span> : null}
+                          </td>
+                          <td className="text-right">{formatUsd(sv.cost)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  ) : null}
                   <tfoot>
                     <tr className="dx-total-row">
                       <td colSpan={6}>Total bid value ({savedSpecs.segment})</td>
@@ -226,7 +244,7 @@ export default function BidProjectTab() {
                   id="order-notes"
                   className="form-control"
                   rows={3}
-                  maxLength={500}
+                  maxLength={MAX_ORDER_NOTES_LENGTH}
                   placeholder="e.g. soft launch 10% first, client wants daily updates"
                   value={form.notes}
                   onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
@@ -252,7 +270,7 @@ export default function BidProjectTab() {
           <div className="d-flex justify-content-between align-items-center flex-wrap mb-2">
             <h6 className="dx-section-title mb-0">PM Order Queue</h6>
             <small className="text-muted">
-              {PM_INBOX} &middot; {queue.orders.length} order{queue.orders.length === 1 ? '' : 's'}
+              {PM_INBOX} &middot; {queue.orders.length} order{queue.orders.length === 1 ? '' : 's'} &middot; <Link to={ORDERS_PATH}>Open Orders</Link>
             </small>
           </div>
           {queue.error ? (

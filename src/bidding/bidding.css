@@ -211,8 +211,141 @@
   line-height: 1.5;
 }
 .dx-bid-composer-top,
-.dx-bid-composer-actions {
+.dx-bid-composer-actions,
+.dx-bid-composer-tools {
   gap: 8px;
+}
+
+/* HTML emails in the thread keep their own inline layout; wide tables scroll instead of overflowing. */
+.dx-bid-mail-html {
+  white-space: normal;
+  overflow-x: auto;
+}
+/* The email's outer wrapper pads 16px for mail clients; in the thread it lines up with the other messages. */
+.dx-bid-mail-html > table[role='presentation'] > tbody > tr > td {
+  padding: 0 !important;
+}
+
+/* Forward action on each email of the thread */
+.dx-bid-mail-when {
+  gap: 8px;
+}
+.dx-bid-mail-forward {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* CC: locked sales@ chip plus free input */
+.dx-cc-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  height: auto;
+  min-height: calc(1.5em + 0.5rem + 2px);
+  padding-top: 2px;
+  padding-bottom: 2px;
+  cursor: text;
+}
+.dx-cc-box:focus-within {
+  border-color: #80bdff;
+  box-shadow: 0 0 0 0.2rem rgba(0, 123, 255, 0.25);
+}
+.dx-cc-box.is-invalid {
+  border-color: #dc3545;
+}
+.dx-cc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 8px;
+  border: 1px solid #ced4da;
+  border-radius: 12px;
+  background: #e9ecef;
+  color: #495057;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: default;
+}
+.dx-cc-input {
+  flex: 1 1 140px;
+  min-width: 120px;
+  border: 0;
+  outline: 0;
+  padding: 0;
+  background: transparent;
+  font-size: inherit;
+  color: inherit;
+}
+
+/* ---------- Rich-text email editor ---------- */
+.dx-rte {
+  border: 1px solid #ced4da;
+  border-radius: 0.25rem;
+  background: #fff;
+  transition: border-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
+}
+.dx-rte:focus-within {
+  border-color: #80bdff;
+  box-shadow: 0 0 0 0.2rem rgba(0, 123, 255, 0.25);
+}
+.dx-rte.is-invalid {
+  border-color: #dc3545;
+}
+.dx-rte-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px;
+  border-bottom: 1px solid var(--dx-border);
+  background: #f8f9fa;
+  border-radius: 0.25rem 0.25rem 0 0;
+}
+.dx-rte-toolbar .btn {
+  min-width: 32px;
+  border: 1px solid transparent;
+}
+.dx-rte-toolbar .btn:hover {
+  border-color: var(--dx-border);
+}
+.dx-rte-underline {
+  text-decoration: underline;
+}
+.dx-rte-area {
+  max-height: 560px;
+  overflow: auto;
+  padding: 14px 16px;
+  font-family: Calibri, Arial, sans-serif;
+  font-size: 14px;
+  color: #000;
+  outline: none;
+}
+.dx-rte-area ul,
+.dx-rte-area ol {
+  margin: 0 0 16px 0;
+}
+
+/* ---------- Email preview ---------- */
+.dx-bid-preview {
+  border: 1px solid var(--dx-border);
+  border-radius: 0.25rem;
+  background: #fff;
+}
+.dx-bid-preview-meta {
+  margin: 0;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--dx-border);
+  background: #f8f9fa;
+}
+.dx-bid-preview-frame {
+  display: block;
+  width: 100%;
+  min-height: 200px;
+  border: 0;
 }
 @media (max-width: 575.98px) {
   .dx-bid-mail-subject,
@@ -452,4 +585,43 @@
 }
 .dx-bid-assign .dx-status-select {
   height: 32px;
+}
+
+/* ---------- Specs: fieldwork days and additional services ---------- */
+.dx-bid-fw-input {
+  width: 120px;
+}
+.dx-bid-services {
+  min-width: 760px;
+}
+.dx-bid-services th,
+.dx-bid-services td {
+  vertical-align: top;
+}
+.dx-bid-services thead th {
+  font-size: 12px;
+  font-weight: 600;
+  color: #6c757d;
+  border-top: 0;
+}
+.dx-bid-services-no {
+  width: 48px;
+  padding-top: 10px !important;
+}
+.dx-bid-services-cost {
+  width: 140px;
+}
+.dx-bid-services-time {
+  width: 130px;
+}
+.dx-bid-services-remove {
+  width: 36px;
+  text-align: center;
+}
+.dx-bid-services-remove .close {
+  float: none;
+  font-size: 1.3rem;
+}
+.dx-bid-services tfoot td {
+  font-weight: 700;
 }

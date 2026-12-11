@@ -1,0 +1,160 @@
+/* Orders module. Every rule is scoped to .dx-ord-* classes; the list reuses the Bids Q (.dx-bid-*) look. */
+
+/* ---------- summary ---------- */
+.dx-ord-kpis {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.dx-ord-kpi-alert {
+  border-left: 3px solid #f0ad4e;
+}
+@media (max-width: 767.98px) {
+  .dx-ord-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ---------- list ---------- */
+/* seven columns: keep them narrow enough to fit a laptop screen without side-scrolling */
+.dx-ord-table .dx-bid-client-cell {
+  min-width: 180px;
+  max-width: 215px;
+}
+.dx-ord-email-cell {
+  min-width: 150px;
+  max-width: 190px;
+  overflow-wrap: anywhere;
+}
+.dx-ord-notes-cell {
+  min-width: 120px;
+  max-width: 200px;
+}
+.dx-ord-notes {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-line;
+  word-break: break-word;
+  font-size: 13px;
+}
+.dx-ord-notes-edit {
+  flex-shrink: 0;
+  line-height: 1;
+  color: var(--dx-muted);
+}
+.dx-ord-notes-edit:hover,
+.dx-ord-notes-edit:focus {
+  color: var(--dx-primary, #007bff);
+}
+
+/* time indicator: waiting (ok / warn / late) or assigned (done within target / slow) */
+.dx-ord-time {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dx-ord-time-ok {
+  background: #e7f1ff;
+  color: #0b5ed7;
+}
+.dx-ord-time-warn,
+.dx-ord-time-slow {
+  background: #fff4d6;
+  color: #8a6100;
+}
+.dx-ord-time-late {
+  background: #fdecee;
+  color: #b02a37;
+}
+.dx-ord-time-done {
+  background: #e9f7ef;
+  color: #1e7e34;
+}
+
+/* ---------- details ---------- */
+.dx-ord-modal-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 1.15rem;
+}
+.dx-ord-modal-title .badge {
+  font-size: 11px;
+}
+.dx-ord-detail {
+  margin-bottom: 12px;
+}
+.dx-ord-detail-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--dx-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.dx-ord-detail-label .btn-link {
+  font-size: 11px;
+  text-transform: none;
+  letter-spacing: 0;
+  vertical-align: baseline;
+}
+.dx-ord-detail-value {
+  margin-top: 2px;
+  word-break: break-word;
+}
+.dx-ord-detail-select {
+  max-width: 220px;
+}
+.dx-ord-notes-full {
+  white-space: pre-line;
+}
+
+.dx-ord-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 4px;
+}
+.dx-ord-timeline-item {
+  position: relative;
+  padding: 0 0 12px 22px;
+  border-left: 2px solid var(--dx-border, #dee2e6);
+}
+.dx-ord-timeline-item:last-child {
+  border-left-color: transparent;
+  padding-bottom: 0;
+}
+.dx-ord-timeline-item::before {
+  content: '';
+  position: absolute;
+  left: -7px;
+  top: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px var(--dx-border, #dee2e6);
+  background: #adb5bd;
+}
+.dx-ord-timeline-done::before {
+  background: #28a745;
+}
+.dx-ord-timeline-pending::before {
+  background: #0b5ed7;
+}
+.dx-ord-timeline-warn::before {
+  background: #f0ad4e;
+}
+.dx-ord-timeline-late::before {
+  background: #dc3545;
+}
+.dx-ord-timeline-title {
+  font-weight: 600;
+  line-height: 1.3;
+}
+.dx-ord-timeline-meta {
+  font-size: 12px;
+  color: var(--dx-muted);
+}

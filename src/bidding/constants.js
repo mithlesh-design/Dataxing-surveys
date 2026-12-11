@@ -3,6 +3,8 @@
 // Shared sales inbox that bid emails arrive in (and replies go out from).
 export const BIDS_INBOX = 'xing@dataxing.com';
 export const BIDS_INBOX_NAME = 'DataXing Sales';
+// Copied on every email sent from Bidding (quotes, replies, forwards). Shown as a locked CC chip.
+export const DEFAULT_SALES_CC = 'sales@dataxing.com';
 // Raised orders are routed to the PM team inbox.
 export const PM_INBOX = 'PM@dataxing.com';
 
@@ -54,9 +56,18 @@ export const ORDER_TYPES = [
 export const MAX_TARGET_GROUPS = 10;
 // Extra rows a user can add to the Specs matrix with "Add Row" (discounts, fees, notes...).
 export const MAX_CUSTOM_ROWS = 10;
+// Additional services (programming, hosting, data processing...) quoted below the sample cost.
+export const MAX_SERVICES = 10;
+export const MAX_FIELDWORK_LENGTH = 40;
 
 // Response target for a bid email, in hours. Drives the turnaround indicator on the Bids Q.
 export const BID_TAT_HOURS = 24;
+
+// Orders module: target time for a new order to get a PM, in minutes. Drives the waiting / time-to-assign
+// indicator (amber past half the target, red past it).
+export const ORDER_ASSIGN_TARGET_MINUTES = 60;
+// PM notes on an order ("Notes for PM" when raising it, editable on the Orders page).
+export const MAX_ORDER_NOTES_LENGTH = 500;
 
 // Bid IDs look like "DXQ-48213": the DXQ- prefix and a random number that no other bid uses.
 export const BID_CODE_PREFIX = 'DXQ-';

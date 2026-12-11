@@ -1,4 +1,4 @@
-import { BID_CODE_DIGITS, BID_CODE_PREFIX, BID_STATUS, BID_TAT_HOURS } from './constants';
+import { BID_CODE_DIGITS, BID_CODE_PREFIX, BID_STATUS, BID_TAT_HOURS, DEFAULT_SALES_CC } from './constants';
 
 // A random Bid ID such as "DXQ-48213". The API retries until the ID is not used by another bid.
 export const randomBidCode = () => {
@@ -47,6 +47,24 @@ export const parseEmailList = (value) =>
     .split(/[,;]/)
     .map((s) => s.trim())
     .filter(Boolean);
+
+export const isSalesCc = (email) => String(email || '').trim().toLowerCase() === DEFAULT_SALES_CC.toLowerCase();
+
+/**
+ * CC of an outgoing Bidding email: DEFAULT_SALES_CC plus the extra addresses, each once (case-insensitive),
+ * leaving out any address that is already in To.
+ */
+export const outgoingCc = (to, cc) => {
+  const seen = new Set(parseEmailList(to).map((e) => e.toLowerCase()));
+  const out = [];
+  [DEFAULT_SALES_CC, ...parseEmailList(cc)].forEach((e) => {
+    const key = e.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(e);
+  });
+  return out;
+};
 
 export const emailListError = (value, { required = false } = {}) => {
   const list = parseEmailList(value);

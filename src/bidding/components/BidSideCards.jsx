@@ -3,7 +3,8 @@ import { formatDateTime, formatLogWhen } from '../../utils/format';
 import { formatUsd } from '../format';
 import { specsTotal } from '../specs';
 import AssigneeSelect from './AssigneeSelect';
-import { SegmentTag, StatusBadge, Turnaround } from './BidBits';
+import { StatusBadge, Turnaround } from './BidBits';
+import SegmentSelect from './SegmentSelect';
 
 const LOG_BADGE = {
   received: 'badge-info',
@@ -32,9 +33,13 @@ export function BidInfoCard({ bid, savedSpecs, onChanged, specsPath, now }) {
               <div className="small text-muted">{bid.contactEmail}</div>
             )}
           </dd>
-          <dt>Segment</dt>
+          <dt>
+            <label htmlFor="bid-info-segment" className="mb-0">
+              Segment
+            </label>
+          </dt>
           <dd>
-            <SegmentTag segment={bid.segment} className="ml-0" />
+            <SegmentSelect id="bid-info-segment" bid={bid} onChanged={onChanged} />
           </dd>
           <dt>
             <label htmlFor="bid-info-owner" className="mb-0">
