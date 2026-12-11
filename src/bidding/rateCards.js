@@ -1,6 +1,8 @@
 // Rate cards used to suggest a CPI (USD) in the Specs matrix.
 // Each card holds one CPI grid per segment: rows are LOI bands, columns are IR bands.
 // To plug in a client-specific chart, replace a card's `rates` or add a card. suggestCpi() only reads this data.
+// Users cannot choose a card: every bid is assigned DEFAULT_RATE_CARD when it is created (stored as
+// specs.rateCardId) and the Specs tab only shows it read-only. Assignment rules (per client, etc.) can go in the API.
 
 // Upper bound of each LOI band, in minutes.
 export const LOI_BANDS = [5, 10, 15, 20, 30, 45];

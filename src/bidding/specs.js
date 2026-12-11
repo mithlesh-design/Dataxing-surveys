@@ -1,96 +1,194 @@
 // Specs (feasibility / pricing matrix) helpers: shape, CPI suggestion, totals, validation and quote text.
-// A specs object is { segment, rateCardId, include: { [rowKey]: bool }, columns: [targetGroup] }.
+//
+// specs = {
+//   segment,
+//   rateCardId,                               // assigned by the system; users can only view it
+//   include: { loi, ir, market, n, cpi },     // built-in rows that go into the quote text
+//   rows: [{ id, type, label, include }],     // custom rows added with "Add Row"
+//   columns: [{                               // one per target group
+//     id, label, loi, ir,
+//     markets: [{ code, n, cpi, cpiManual }], // N and CPI belong to each selected market
+//     custom: { [rowId]: value },             // values of the custom rows
+//   }],
+// }
 import { uuid } from '../utils/ids';
-import { countryName } from '../data/constants';
+import { COUNTRIES, countryName } from '../data/constants';
 import { DEFAULT_RATE_CARD, suggestCpi } from './rateCards';
-import { MAX_TARGET_GROUPS, SEGMENTS } from './constants';
+import { MAX_CUSTOM_ROWS, MAX_TARGET_GROUPS, SEGMENTS } from './constants';
 import { formatUsd } from './format';
 
-export const SPEC_ROWS = [
-  { key: 'n', label: 'N', hint: 'Sample size (completes)' },
-  { key: 'loi', label: 'LOI', hint: 'Length of interview (min)' },
-  { key: 'ir', label: 'IR', hint: 'Incidence rate (%)' },
-  { key: 'cpi', label: 'CPI', hint: 'Cost per interview (USD)' },
-  { key: 'market', label: 'Mkt', hint: 'Market' },
+// Built-in rows. LOI and IR belong to the target group; N and CPI to each of its markets.
+export const SPEC_ROWS = {
+  loi: { label: 'LOI', hint: 'Length of interview (min)' },
+  ir: { label: 'IR', hint: 'Incidence rate (%)' },
+  market: { label: 'Mkt', hint: 'Markets (select one or more)' },
+  n: { label: 'N', hint: 'Sample size (completes)' },
+  cpi: { label: 'CPI', hint: 'Cost per interview (USD)' },
+};
+
+export const DEFAULT_INCLUDE = { loi: true, ir: true, market: true, n: true, cpi: true };
+
+// Row types offered by "Add Row". Pricing rows change the line total; the others are extra specs for the quote.
+export const CUSTOM_ROW_TYPES = [
+  { type: 'text', name: 'Text', defaultLabel: 'Notes', hint: 'Free text, e.g. quotas or incentives', pricing: false },
+  { type: 'number', name: 'Number', defaultLabel: 'Value', hint: 'A number, e.g. questions in the survey', pricing: false },
+  { type: 'fee', name: 'Fee (USD)', defaultLabel: 'Setup fee', hint: 'Flat amount added to the line total', pricing: true },
+  { type: 'discountAmount', name: 'Discount (USD)', defaultLabel: 'Discount', hint: 'Flat amount taken off the line total', pricing: true },
+  { type: 'discountPercent', name: 'Discount (%)', defaultLabel: 'Discount', hint: 'Percentage taken off the line total', pricing: true },
 ];
 
-export const DEFAULT_INCLUDE = { n: true, loi: true, ir: true, cpi: true, market: true };
+export const customRowType = (type) => CUSTOM_ROW_TYPES.find((t) => t.type === type) || CUSTOM_ROW_TYPES[0];
+
+export const newMarket = (code, values = {}) => ({ code, n: '', cpi: '', cpiManual: false, ...values });
 
 export const newTargetGroup = (index, values = {}) => ({
   id: uuid(),
   label: `Client / Aud ${index}`,
-  n: '',
   loi: '',
   ir: '',
-  cpi: '',
-  cpiManual: false,
-  market: '',
+  markets: [],
+  custom: {},
   ...values,
 });
 
-export const emptySpecs = () => ({ rateCardId: DEFAULT_RATE_CARD, include: { ...DEFAULT_INCLUDE }, columns: [newTargetGroup(1)] });
+export const newCustomRow = (type) => {
+  const t = customRowType(type);
+  return { id: uuid(), type: t.type, label: t.defaultLabel, include: true };
+};
+
+export const emptySpecs = () => ({ rateCardId: DEFAULT_RATE_CARD, include: { ...DEFAULT_INCLUDE }, rows: [], columns: [newTargetGroup(1)] });
 
 const str = (v) => (v === null || v === undefined ? '' : String(v));
 
 // Inputs are edited as strings; a CPI is only stored when it was entered by hand.
-export const normalizeColumn = (c) => ({
+export const normalizeMarket = (m) => ({
+  code: str(m.code),
+  n: str(m.n),
+  cpi: m.cpiManual ? str(m.cpi) : '',
+  cpiManual: Boolean(m.cpiManual),
+});
+
+export const normalizeRow = (r) => ({ id: r.id, type: customRowType(r.type).type, label: str(r.label), include: r.include !== false });
+
+// `rows` are the custom rows: a column keeps a value for each of them, in row order.
+export const normalizeColumn = (c, rows = []) => ({
   id: c.id,
   label: str(c.label),
-  n: str(c.n),
   loi: str(c.loi),
   ir: str(c.ir),
-  cpi: c.cpiManual ? str(c.cpi) : '',
-  cpiManual: Boolean(c.cpiManual),
-  market: str(c.market),
+  markets: (c.markets || []).map(normalizeMarket),
+  custom: Object.fromEntries(rows.map((r) => [r.id, str(c.custom?.[r.id])])),
 });
 
 // Editable specs for a bid (the bid's segment is edited together with its specs).
-export const specsFromBid = (bid) => ({
-  segment: bid.segment,
-  rateCardId: bid.specs?.rateCardId || DEFAULT_RATE_CARD,
-  include: { ...DEFAULT_INCLUDE, ...(bid.specs?.include || {}) },
-  columns: (bid.specs?.columns || []).map(normalizeColumn),
-});
+export const specsFromBid = (bid) => {
+  const rows = (bid.specs?.rows || []).map(normalizeRow);
+  return {
+    segment: bid.segment,
+    rateCardId: bid.specs?.rateCardId || DEFAULT_RATE_CARD,
+    include: { ...DEFAULT_INCLUDE, ...(bid.specs?.include || {}) },
+    rows,
+    columns: (bid.specs?.columns || []).map((c) => normalizeColumn(c, rows)),
+  };
+};
 
 const num = (v) => (v === '' || v === null || v === undefined ? NaN : Number(v));
 
+// ---------- pricing ----------
+
+// The rate card prices by segment, LOI and IR, so every market of a target group gets the same suggestion.
 export const suggestedCpiFor = (col, specs) => suggestCpi({ rateCardId: specs.rateCardId, segment: specs.segment, loi: col.loi, ir: col.ir });
 
 // CPI used for totals: the manual value when overridden, otherwise the rate card suggestion.
-export const effectiveCpi = (col, specs) => {
-  if (col.cpiManual) return num(col.cpi);
+export const effectiveCpi = (market, col, specs) => {
+  if (market.cpiManual) return num(market.cpi);
   const suggested = suggestedCpiFor(col, specs);
   return suggested === null ? NaN : suggested;
 };
 
-export const lineTotal = (col, specs) => {
-  const n = num(col.n);
-  const cpi = effectiveCpi(col, specs);
+export const marketTotal = (market, col, specs) => {
+  const n = num(market.n);
+  const cpi = effectiveCpi(market, col, specs);
   return Number.isFinite(n) && Number.isFinite(cpi) ? n * cpi : 0;
 };
 
-export const specsTotal = (specs) => specs.columns.reduce((sum, c) => sum + lineTotal(c, specs), 0);
+// N × CPI summed over the target group's markets.
+export const subtotal = (col, specs) => col.markets.reduce((sum, m) => sum + marketTotal(m, col, specs), 0);
+
+const pricingValue = (row, raw) => {
+  const v = num(str(raw).trim());
+  if (row.type === 'discountPercent') return v > 0 && v <= 100 ? v : NaN;
+  return v > 0 ? v : NaN;
+};
 
 /**
- * Field errors per target group: { [columnId]: { field: message } }.
- * Values that are filled in must always be valid; `complete` also requires every row (for ordering).
+ * Fees and discounts of one target group, in row order: [{ row, value, amount }] (amount is signed USD).
+ * Fees and flat discounts apply first; percentage discounts are taken off the result.
+ */
+export const adjustments = (col, specs) => {
+  const pricing = specs.rows
+    .filter((r) => customRowType(r.type).pricing)
+    .map((row) => ({ row, value: pricingValue(row, col.custom?.[row.id]) }))
+    .filter((a) => Number.isFinite(a.value));
+  const flat = pricing.reduce((sum, a) => sum + (a.row.type === 'fee' ? a.value : a.row.type === 'discountAmount' ? -a.value : 0), 0);
+  const base = Math.max(0, subtotal(col, specs) + flat);
+  return pricing.map((a) => {
+    if (a.row.type === 'fee') return { ...a, amount: a.value };
+    if (a.row.type === 'discountAmount') return { ...a, amount: -a.value };
+    return { ...a, amount: -(base * a.value) / 100 };
+  });
+};
+
+export const adjustmentLabel = ({ row, value }) => {
+  const label = row.label.trim() || customRowType(row.type).defaultLabel;
+  return row.type === 'discountPercent' ? `${label} (${value}%)` : label;
+};
+
+export const lineTotal = (col, specs) => Math.max(0, subtotal(col, specs) + adjustments(col, specs).reduce((sum, a) => sum + a.amount, 0));
+
+export const specsTotal = (specs) => specs.columns.reduce((sum, c) => sum + lineTotal(c, specs), 0);
+
+export const hasPricingRows = (specs) => specs.rows.some((r) => customRowType(r.type).pricing);
+
+// ---------- validation ----------
+
+/**
+ * Field errors: { [columnId]: { field: message } } plus { 'row:<id>': { label } } for unnamed custom rows.
+ * Column fields are 'label', 'loi', 'ir', 'markets', 'n:<market>', 'cpi:<market>' and 'row:<rowId>'.
+ * Values that are filled in must always be valid; `complete` also requires LOI, IR, a market and N / CPI
+ * for every market (needed to raise an order). Custom rows are always optional.
  */
 export const validateSpecs = (specs, { complete = false } = {}) => {
   const errors = {};
+  specs.rows.forEach((r) => {
+    if (!str(r.label).trim()) errors[`row:${r.id}`] = { label: 'Name the row' };
+  });
   specs.columns.forEach((c) => {
     const e = {};
-    const check = (key, ok, message) => {
-      if (str(c[key]).trim() === '') {
+    const check = (key, raw, ok, message) => {
+      if (str(raw).trim() === '') {
         if (complete) e[key] = 'Required';
-      } else if (!ok(num(c[key]))) e[key] = message;
+      } else if (!ok(num(raw))) e[key] = message;
     };
     if (!str(c.label).trim()) e.label = 'Name the target group';
-    check('n', (v) => Number.isInteger(v) && v >= 1 && v <= 100000, 'Whole number, 1–100,000');
-    check('loi', (v) => v > 0 && v <= 120, 'More than 0, up to 120 min');
-    check('ir', (v) => v > 0 && v <= 100, 'More than 0, up to 100%');
-    if (c.cpiManual && str(c.cpi).trim() !== '' && !(num(c.cpi) > 0)) e.cpi = 'Must be more than 0';
-    else if (complete && !Number.isFinite(effectiveCpi(c, specs))) e.cpi = 'Enter a CPI';
-    if (complete && !c.market) e.market = 'Required';
+    check('loi', c.loi, (v) => v > 0 && v <= 120, 'More than 0, up to 120 min');
+    check('ir', c.ir, (v) => v > 0 && v <= 100, 'More than 0, up to 100%');
+    if (complete && !c.markets.length) e.markets = 'Select at least one market';
+    c.markets.forEach((m) => {
+      check(`n:${m.code}`, m.n, (v) => Number.isInteger(v) && v >= 1 && v <= 100000, 'Whole number, 1–100,000');
+      if (m.cpiManual && str(m.cpi).trim() !== '' && !(num(m.cpi) > 0)) e[`cpi:${m.code}`] = 'Must be more than 0';
+      else if (complete && !Number.isFinite(effectiveCpi(m, c, specs))) e[`cpi:${m.code}`] = 'Enter a CPI';
+    });
+    specs.rows.forEach((r) => {
+      const raw = str(c.custom?.[r.id]).trim();
+      if (!raw || r.type === 'text') return;
+      const key = `row:${r.id}`;
+      if (r.type === 'number') {
+        if (!Number.isFinite(num(raw))) e[key] = 'Enter a number';
+      } else if (!Number.isFinite(pricingValue(r, raw))) {
+        e[key] = r.type === 'discountPercent' ? 'More than 0, up to 100%' : 'Must be more than 0';
+      }
+    });
     if (Object.keys(e).length) errors[c.id] = e;
   });
   return errors;
@@ -98,51 +196,72 @@ export const validateSpecs = (specs, { complete = false } = {}) => {
 
 export const isComplete = (specs) => specs.columns.length > 0 && Object.keys(validateSpecs(specs, { complete: true })).length === 0;
 
+const COUNTRY_CODES = new Set(COUNTRIES.map((c) => c.code));
+
 // Server-side shape checks shared by the mock API.
 export const specsShapeError = (specs) => {
   if (!SEGMENTS.includes(specs.segment)) return 'Choose a segment.';
   if (!Array.isArray(specs.columns) || specs.columns.length === 0) return 'Add at least one target group.';
   if (specs.columns.length > MAX_TARGET_GROUPS) return `Up to ${MAX_TARGET_GROUPS} target groups are allowed.`;
+  if (specs.rows.length > MAX_CUSTOM_ROWS) return `Up to ${MAX_CUSTOM_ROWS} extra rows are allowed.`;
+  for (const c of specs.columns) {
+    const codes = c.markets.map((m) => m.code);
+    if (codes.some((code) => !COUNTRY_CODES.has(code))) return 'Unknown market.';
+    if (new Set(codes).size !== codes.length) return 'A market can only be added once per target group.';
+  }
   return '';
 };
 
-// Read-only rows for the Project tab and the order snapshot.
+// ---------- read-only views ----------
+
+/**
+ * Target groups for the Project tab, the order snapshot and the quote: per group its markets
+ * ({ code, n, cpi, total }), its fees / discounts ({ label, amount }) and its notes from text / number rows.
+ */
 export const scopeRows = (specs) =>
   specs.columns.map((c) => ({
     id: c.id,
     label: c.label.trim(),
-    market: c.market,
-    n: num(c.n),
     loi: num(c.loi),
     ir: num(c.ir),
-    cpi: effectiveCpi(c, specs),
+    markets: c.markets.map((m) => ({ code: m.code, n: num(m.n), cpi: effectiveCpi(m, c, specs), total: marketTotal(m, c, specs) })),
+    adjustments: adjustments(c, specs).map((a) => ({ label: adjustmentLabel(a), amount: a.amount })),
+    notes: specs.rows
+      .filter((r) => !customRowType(r.type).pricing && str(c.custom?.[r.id]).trim())
+      .map((r) => ({ label: r.label.trim(), value: str(c.custom[r.id]).trim(), include: r.include })),
+    subtotal: subtotal(c, specs),
     total: lineTotal(c, specs),
   }));
 
 const fmtNumber = (v) => (Number.isFinite(v) ? v.toLocaleString('en-US') : '—');
 
+export const signedUsd = (amount) => `${amount < 0 ? '-' : '+'}${formatUsd(Math.abs(amount))}`;
+
 /**
- * Plain-text pricing table for the reply email. Rows unticked in the matrix are left out;
- * only target groups with both N and CPI are quoted. Returns '' when nothing can be quoted.
+ * Plain-text pricing table for the reply email: one line per market of each target group, then the group's
+ * fees and discounts and its notes. Rows unticked in the matrix are left out (fees and discounts always show,
+ * as they change the total). Only markets with both N and CPI are quoted. Returns '' when nothing can be quoted.
  */
 export const quoteText = (specs) => {
   const inc = specs.include;
-  const rows = specs.columns.filter((c) => lineTotal(c, specs) > 0);
-  if (!rows.length) return '';
+  const groups = scopeRows(specs).filter((g) => g.markets.some((m) => m.total > 0));
+  if (!groups.length) return '';
   const fields = [
-    ['Target group', (c) => c.label.trim() || '—'],
-    inc.market && ['Mkt', (c) => (c.market ? `${c.market} (${countryName(c.market)})` : '—')],
-    inc.n && ['N', (c) => fmtNumber(num(c.n))],
-    inc.loi && ['LOI', (c) => (c.loi ? `${c.loi} min` : '—')],
-    inc.ir && ['IR', (c) => (c.ir ? `${c.ir}%` : '—')],
-    inc.cpi && ['CPI', (c) => formatUsd(effectiveCpi(c, specs))],
-    ['Total', (c) => formatUsd(lineTotal(c, specs))],
+    ['Target group', (g) => g.label || '—'],
+    inc.market && ['Mkt', (g, m) => `${m.code} (${countryName(m.code)})`],
+    inc.n && ['N', (g, m) => fmtNumber(m.n)],
+    inc.loi && ['LOI', (g) => (Number.isFinite(g.loi) ? `${g.loi} min` : '—')],
+    inc.ir && ['IR', (g) => (Number.isFinite(g.ir) ? `${g.ir}%` : '—')],
+    inc.cpi && ['CPI', (g, m) => formatUsd(m.cpi)],
+    ['Total', (g, m) => formatUsd(m.total)],
   ].filter(Boolean);
-  const total = rows.reduce((sum, c) => sum + lineTotal(c, specs), 0);
-  return [
-    'Quote summary (USD)',
-    fields.map(([label]) => label).join(' | '),
-    ...rows.map((c) => fields.map(([, value]) => value(c)).join(' | ')),
-    `Total bid value: ${formatUsd(total)}`,
-  ].join('\n');
+  const lines = ['Quote summary (USD)', fields.map(([label]) => label).join(' | ')];
+  groups.forEach((g) => {
+    g.markets.filter((m) => m.total > 0).forEach((m) => lines.push(fields.map(([, value]) => value(g, m)).join(' | ')));
+    g.adjustments.forEach((a) => lines.push(`  ${a.label}: ${signedUsd(a.amount)}`));
+    if (g.adjustments.length || g.markets.filter((m) => m.total > 0).length > 1) lines.push(`  ${g.label || 'Target group'} total: ${formatUsd(g.total)}`);
+    g.notes.filter((n) => n.include).forEach((n) => lines.push(`  ${n.label}: ${n.value}`));
+  });
+  lines.push(`Total bid value: ${formatUsd(groups.reduce((sum, g) => sum + g.total, 0))}`);
+  return lines.join('\n');
 };

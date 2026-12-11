@@ -2,17 +2,21 @@ import { useState } from 'react';
 import { useNavigate, useOutletContext } from 'react-router-dom';
 import { ButtonSpinner } from '../../components/ui/States';
 import { useApp } from '../../context/AppContext';
+import AddRowMenu from '../components/AddRowMenu';
 import SpecsMatrix from '../components/SpecsMatrix';
 import RateCardModal from '../components/RateCardModal';
-import { MAX_TARGET_GROUPS, SEGMENTS } from '../constants';
-import { RATE_CARDS, rateCardById } from '../rateCards';
-import { newTargetGroup, validateSpecs } from '../specs';
+import { MAX_CUSTOM_ROWS, MAX_TARGET_GROUPS, SEGMENTS } from '../constants';
+import { rateCardById } from '../rateCards';
+import { newCustomRow, newTargetGroup, validateSpecs } from '../specs';
 
-const hasValues = (col) => ['n', 'loi', 'ir', 'cpi', 'market'].some((k) => String(col[k] ?? '').trim() !== '');
+const filled = (v) => String(v ?? '').trim() !== '';
+
+const hasValues = (col) =>
+  filled(col.loi) || filled(col.ir) || col.markets.length > 0 || Object.values(col.custom || {}).some(filled);
 
 const errorCount = (errors) => Object.values(errors).reduce((sum, e) => sum + Object.keys(e).length, 0);
 
-// Tab 2: segment, rate card and the feasibility / pricing matrix.
+// Tab 2: segment, the assigned rate card (view only) and the feasibility / pricing matrix.
 export default function BidSpecsTab() {
   const { basePath, specsDraft: specs, setSpecsDraft, specsDirty, saveSpecs, savingSpecs, discardSpecs, copyQuoteToEmail } = useOutletContext();
   const navigate = useNavigate();
@@ -23,13 +27,15 @@ export default function BidSpecsTab() {
   const errors = validateSpecs(specs, { complete: showRequired });
   const problems = errorCount(errors);
   const atMax = specs.columns.length >= MAX_TARGET_GROUPS;
+  const rowsAtMax = specs.rows.length >= MAX_CUSTOM_ROWS;
   const card = rateCardById(specs.rateCardId);
 
   const set = (patch) => setSpecsDraft({ ...specs, ...patch });
 
   const addColumn = () => {
     if (atMax) return;
-    set({ columns: [...specs.columns, newTargetGroup(specs.columns.length + 1)] });
+    const custom = Object.fromEntries(specs.rows.map((r) => [r.id, '']));
+    set({ columns: [...specs.columns, newTargetGroup(specs.columns.length + 1, { custom })] });
   };
 
   const removeColumn = async (col) => {
@@ -50,6 +56,37 @@ export default function BidSpecsTab() {
     setSpecsDraft((current) => ({ ...current, columns: current.columns.filter((c) => c.id !== col.id) }));
   };
 
+  // A new row gets an empty value in every target group, so the draft keeps the saved shape.
+  const addRow = (type) => {
+    if (rowsAtMax) return;
+    const row = newCustomRow(type);
+    set({ rows: [...specs.rows, row], columns: specs.columns.map((c) => ({ ...c, custom: { ...c.custom, [row.id]: '' } })) });
+  };
+
+  const removeRow = async (row) => {
+    if (specs.columns.some((c) => filled(c.custom?.[row.id]))) {
+      const ok = await confirm({
+        title: 'Remove row?',
+        message: (
+          <>
+            Remove the <strong>{row.label || 'custom'}</strong> row and its values from every target group? This takes effect when you save.
+          </>
+        ),
+        confirmText: 'Remove',
+        variant: 'danger',
+      });
+      if (!ok) return;
+    }
+    setSpecsDraft((current) => ({
+      ...current,
+      rows: current.rows.filter((r) => r.id !== row.id),
+      columns: current.columns.map((c) => {
+        const { [row.id]: _removed, ...custom } = c.custom || {};
+        return { ...c, custom };
+      }),
+    }));
+  };
+
   const save = async () => {
     const result = await saveSpecs();
     if (result.errors) toast('error', 'Fix the highlighted specs before saving.');
@@ -58,7 +95,7 @@ export default function BidSpecsTab() {
   const continueToProject = async () => {
     if (Object.keys(validateSpecs(specs, { complete: true })).length) {
       setShowRequired(true);
-      toast('warning', 'Complete N, LOI, IR, CPI and Mkt for every target group to continue.');
+      toast('warning', 'Every target group needs LOI, IR, at least one market, and N and CPI for each of its markets.');
       return;
     }
     if (specsDirty) {
@@ -109,26 +146,10 @@ export default function BidSpecsTab() {
                 </div>
               </div>
               <div>
-                <label htmlFor="spec-rate-card" className="dx-mini-label d-block">
-                  Rate Card
-                </label>
-                <div className="d-flex align-items-center">
-                  <select
-                    id="spec-rate-card"
-                    className="form-control form-control-sm dx-bid-rate-select"
-                    value={specs.rateCardId}
-                    onChange={(e) => set({ rateCardId: e.target.value })}
-                  >
-                    {RATE_CARDS.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                  <button type="button" className="btn btn-outline-secondary btn-sm ml-2 text-nowrap" onClick={() => setRateCardOpen(true)}>
-                    View Rate Card
-                  </button>
-                </div>
+                <span className="dx-mini-label d-block">Rate Card</span>
+                <button type="button" className="btn btn-outline-secondary btn-sm text-nowrap" onClick={() => setRateCardOpen(true)}>
+                  View Rate Card
+                </button>
               </div>
             </div>
             <button
@@ -142,21 +163,31 @@ export default function BidSpecsTab() {
             </button>
           </div>
           <small className="text-muted d-block mt-2">
-            {card.name}: {card.description}. CPI is suggested from the segment, LOI and IR; type over a CPI to override it.
+            CPI is suggested from the assigned rate card ({card.name}) using the segment, LOI and IR; type over a CPI to override it.
           </small>
         </div>
       </div>
 
       <div className="card dx-inner-card mb-3">
         <div className="card-body">
-          <div className="d-flex justify-content-between align-items-center flex-wrap mb-2">
+          <div className="d-flex justify-content-between align-items-center flex-wrap mb-2 dx-bid-matrix-head">
             <h6 className="dx-section-title mb-0">Feasibility &amp; pricing matrix</h6>
-            <small className="text-muted">
-              {specs.columns.length} of {MAX_TARGET_GROUPS} target groups
-            </small>
+            <div className="d-flex align-items-center flex-wrap dx-bid-matrix-tools">
+              <small className="text-muted">
+                {specs.columns.length} of {MAX_TARGET_GROUPS} target groups
+              </small>
+              <AddRowMenu onAdd={addRow} disabled={rowsAtMax || savingSpecs} disabledTitle={`Up to ${MAX_CUSTOM_ROWS} extra rows`} />
+            </div>
           </div>
           <fieldset disabled={savingSpecs} className="dx-bid-fieldset">
-            <SpecsMatrix specs={specs} onChange={setSpecsDraft} errors={errors} onRemoveColumn={removeColumn} />
+            <SpecsMatrix
+              specs={specs}
+              onChange={setSpecsDraft}
+              errors={errors}
+              onRemoveColumn={removeColumn}
+              onRemoveRow={removeRow}
+              disabled={savingSpecs}
+            />
           </fieldset>
         </div>
       </div>
@@ -184,7 +215,7 @@ export default function BidSpecsTab() {
         </div>
       </div>
 
-      <RateCardModal show={rateCardOpen} onClose={() => setRateCardOpen(false)} specs={specs} onApply={(rateCardId) => set({ rateCardId })} />
+      <RateCardModal show={rateCardOpen} onClose={() => setRateCardOpen(false)} specs={specs} />
     </>
   );
 }

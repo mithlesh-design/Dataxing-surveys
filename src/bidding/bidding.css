@@ -245,9 +245,6 @@
 .dx-bid-spec-controls {
   gap: 12px 20px;
 }
-.dx-bid-rate-select {
-  min-width: 140px;
-}
 .dx-bid-fieldset {
   min-width: 0;
   margin: 0;
@@ -318,12 +315,124 @@
   gap: 8px;
 }
 
+/* Built-in labels without a tick box (N / CPI of the 2nd+ market) line up with the ticked ones. */
+.dx-bid-spec-label-plain {
+  padding-left: 22px;
+  font-size: 12px;
+}
+.dx-bid-matrix-tools {
+  gap: 12px;
+}
+
+/* Markets: a band per market, then its N and CPI rows */
+.dx-bid-matrix .dx-bid-market-head th {
+  padding: 5px 8px;
+  background: #eef1f4;
+  font-size: 12px;
+  font-weight: 700;
+  color: #333;
+}
+.dx-bid-market-code {
+  display: inline-block;
+  min-width: 28px;
+  margin-right: 4px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: #343a40;
+  color: #fff;
+  font-size: 11px;
+  text-align: center;
+}
+.dx-bid-matrix td.dx-bid-market-missing {
+  background: #fafafa;
+  color: var(--dx-muted);
+  font-size: 12px;
+  text-align: center;
+}
+.dx-bid-market-missing span {
+  display: block;
+  margin-bottom: 2px;
+}
+.dx-bid-matrix td.dx-bid-market-empty {
+  padding: 14px 8px;
+  background: #fafafa;
+  color: var(--dx-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* Custom rows ("Add Row") */
+.dx-bid-custom-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+.dx-bid-custom-check,
+.dx-bid-custom-tick {
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  margin-top: 8px;
+}
+.dx-bid-custom-check {
+  accent-color: #007bff;
+  cursor: pointer;
+}
+.dx-bid-custom-main {
+  flex: 1;
+  min-width: 0;
+}
+.dx-bid-custom-label {
+  font-weight: 700;
+}
+.dx-bid-custom-type {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--dx-muted);
+}
+.dx-bid-pricing-row td,
+.dx-bid-pricing-row .dx-bid-spec-col {
+  background: #f4f9f4;
+}
+.dx-bid-row-menu {
+  min-width: 270px;
+}
+.dx-bid-row-menu-item {
+  width: calc(100% - 10px);
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.dx-bid-row-menu-item small {
+  display: block;
+  color: var(--dx-muted);
+}
+.dx-bid-row-menu-item:hover,
+.dx-bid-row-menu-item:focus {
+  outline: 0;
+  background: var(--dx-red);
+  color: #fff;
+  box-shadow: var(--dx-shadow-red);
+}
+.dx-bid-row-menu-item:hover small,
+.dx-bid-row-menu-item:focus small {
+  color: rgba(255, 255, 255, 0.85);
+}
+
 .dx-bid-rate-grid td.dx-bid-rate-used {
   background: #fff6cc;
   font-weight: 700;
 }
 
 /* ---------- Project ---------- */
+.dx-bid-scope-group + .dx-bid-scope-group {
+  border-top: 2px solid #dee2e6;
+}
+.dx-bid-scope-extra td {
+  background: #fafafa;
+  font-size: 12px;
+}
 .dx-bid-order-form {
   scroll-margin-top: 16px;
 }

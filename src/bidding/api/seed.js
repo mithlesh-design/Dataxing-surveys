@@ -2,7 +2,8 @@
 // waiting in the inbox that "Sync Emails" pulls in. Times are relative to the moment the demo data is created.
 // Client, contact and PM names are fictional placeholders.
 import { BID_STATUS, BIDS_INBOX, BIDS_INBOX_NAME } from '../constants';
-import { DEFAULT_INCLUDE, newTargetGroup } from '../specs';
+import { DEFAULT_RATE_CARD } from '../rateCards';
+import { DEFAULT_INCLUDE, newCustomRow, newMarket, newTargetGroup } from '../specs';
 
 const MIN = 60000;
 const HOUR = 60 * MIN;
@@ -20,6 +21,8 @@ const signature = (name, role, company) => `${name}\n${role}, ${company}`;
 /*
  * Each entry: client, contact person, segment, assignee, subject, brief, attachments, cc,
  * and for older bids the follow-up (status, specs, replies, order).
+ * specs: target groups with LOI / IR and their markets as [code, N] or [code, N, manual CPI];
+ * rows: custom matrix rows with one value per target group.
  */
 const BIDS = [
   {
@@ -46,7 +49,7 @@ Please share CPI, feasibility and any quota concerns by end of day.
 Thanks,`,
     attachments: [{ name: 'Questionnaire_draft_v2.docx', size: 86 * KB }],
     status: BID_STATUS.IN_PROGRESS,
-    specs: [{ label: 'US grocery shoppers', n: 500, loi: 15, ir: 40, market: 'US' }],
+    specs: [{ label: 'US grocery shoppers', loi: 15, ir: 40, markets: [['US', 500]] }],
   },
   {
     key: 'bid-002',
@@ -72,7 +75,7 @@ Screener attached. Please also confirm whether you can provide job title verific
 Best regards,`,
     attachments: [{ name: 'Screener_ITDM.pdf', size: 142 * KB }],
     status: BID_STATUS.IN_PROGRESS,
-    specs: null,
+    specs: [{ label: 'IT decision makers', loi: 20, ir: 15, markets: [['UK', 150], ['DE', 100]] }],
   },
   {
     key: 'bid-003',
@@ -101,8 +104,8 @@ Kind regards,`,
     ],
     status: BID_STATUS.SUBMITTED,
     quotedAfter: 3 * HOUR,
-    specs: [{ label: 'US oncologists', n: 60, loi: 20, ir: 5, market: 'US', cpi: 85, cpiManual: true }],
-    rateCardId: 'rc5',
+    specs: [{ label: 'US oncologists', loi: 20, ir: 5, markets: [['US', 60, 85]] }],
+    rows: [{ type: 'text', label: 'Honoraria', values: ['Included in CPI'] }],
     reply: 'Thank you for the opportunity. We can support this study with our verified HCP panel.',
   },
   {
@@ -130,8 +133,8 @@ Regards,`,
     status: BID_STATUS.ORDERED,
     quotedAfter: 2 * HOUR,
     specs: [
-      { label: 'Smartphone owners 18–24', n: 300, loi: 10, ir: 60, market: 'IN' },
-      { label: 'Smartphone owners 25–35', n: 300, loi: 10, ir: 55, market: 'IN' },
+      { label: 'Smartphone owners 18–24', loi: 10, ir: 60, markets: [['IN', 300]] },
+      { label: 'Smartphone owners 25–35', loi: 10, ir: 55, markets: [['IN', 300]] },
     ],
     reply: 'Thanks for reaching out. Both age groups are feasible within your timeline.',
     order: { orderType: 'B', pmName: '', after: 20 * HOUR },
@@ -161,10 +164,8 @@ Thank you,`,
     status: BID_STATUS.LOST,
     statusReason: 'Lower CPI',
     quotedAfter: 5 * HOUR,
-    specs: [
-      { label: 'US SMB owners', n: 200, loi: 12, ir: 25, market: 'US' },
-      { label: 'CA SMB owners', n: 100, loi: 12, ir: 25, market: 'CA' },
-    ],
+    specs: [{ label: 'SMB owners (1–49 employees)', loi: 12, ir: 25, markets: [['US', 200], ['CA', 100]] }],
+    rows: [{ type: 'discountPercent', label: 'Volume discount', values: ['5'] }],
     reply: 'Thank you for including us. Please find our quote below.',
     followUp: {
       after: 2 * DAY,
@@ -256,10 +257,7 @@ Thanks,`,
     attachments: [],
     status: BID_STATUS.ORDERED,
     quotedAfter: 90 * MIN,
-    specs: [
-      { label: 'IN HR decision makers', n: 100, loi: 15, ir: 30, market: 'IN' },
-      { label: 'SG HR decision makers', n: 50, loi: 15, ir: 30, market: 'SG' },
-    ],
+    specs: [{ label: 'HR decision makers', loi: 15, ir: 30, markets: [['IN', 100], ['SG', 50]] }],
     reply: 'Thank you. Please find our quote for both markets below.',
     order: { orderType: 'O', pmName: 'Priya Nair', after: 4 * HOUR, assignAfter: 2 * HOUR },
   },
@@ -349,16 +347,32 @@ const outboundMessage = ({ to, cc = [], subject, body, at, sentBy }) => ({
 
 export const inboxSeed = () => INBOX.map((e) => ({ ...e }));
 
+// Specs in the stored shape (see specs.js) from a seed entry.
+const seedSpecs = (d) => {
+  const rows = (d.rows || []).map((r) => ({ ...newCustomRow(r.type), label: r.label }));
+  const columns = d.specs
+    ? d.specs.map((s, i) =>
+        newTargetGroup(i + 1, {
+          label: s.label,
+          loi: String(s.loi),
+          ir: String(s.ir),
+          markets: s.markets.map(([code, n, cpi]) => newMarket(code, { n: String(n), ...(cpi ? { cpi: String(cpi), cpiManual: true } : {}) })),
+          custom: Object.fromEntries(rows.map((r, j) => [r.id, String(d.rows[j].values?.[i] ?? '')])),
+        }),
+      )
+    : [newTargetGroup(1)];
+  return { rateCardId: DEFAULT_RATE_CARD, include: { ...DEFAULT_INCLUDE }, rows, columns };
+};
+
 /**
  * Builds bids and orders. `quoteFor(bid)` renders the pricing table for seeded replies,
- * `codeFor(receivedAt)` allocates Bid IDs and `nextProjectNumber()` allocates DXD order numbers.
+ * `codeFor()` allocates Bid IDs and `nextProjectNumber()` allocates DXD order numbers.
  */
 export const buildBiddingSeed = ({ now = Date.now(), quoteFor, codeFor, nextProjectNumber }) => {
   const iso = (ms) => new Date(ms).toISOString();
   const bids = [];
   const orders = [];
 
-  // Bid IDs are allocated in the order the emails arrived.
   const ordered = BIDS.slice().sort((a, b) => b.ago - a.ago);
   ordered.forEach((d) => {
     const received = now - d.ago;
@@ -366,7 +380,7 @@ export const buildBiddingSeed = ({ now = Date.now(), quoteFor, codeFor, nextProj
     const owner = d.assignedTo || 'Admin User';
     const bid = {
       id: d.key,
-      code: codeFor(iso(received)),
+      code: codeFor(),
       client: d.client,
       contactName: first.from.name,
       contactEmail: first.from.email,
@@ -378,11 +392,7 @@ export const buildBiddingSeed = ({ now = Date.now(), quoteFor, codeFor, nextProj
       receivedAt: iso(received),
       submittedAt: null,
       thread: [first],
-      specs: {
-        rateCardId: d.rateCardId || 'rc1',
-        include: { ...DEFAULT_INCLUDE },
-        columns: d.specs ? d.specs.map((s, i) => newTargetGroup(i + 1, { ...s, cpiManual: Boolean(s.cpiManual) })) : [newTargetGroup(1)],
-      },
+      specs: seedSpecs(d),
       log: [{ id: `${d.key}-l1`, at: iso(received), who: 'Inbox sync', type: 'received', text: `Bid email received at ${BIDS_INBOX}` }],
     };
     if (d.assignedTo) {

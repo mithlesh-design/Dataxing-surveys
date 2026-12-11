@@ -75,7 +75,7 @@ export default function BidFilters({ values, onChange, onApply, onExport, onClea
           <input
             id="bf-search"
             className="form-control"
-            placeholder="e.g. 18 DXD 12345, client name, subject or sender email"
+            placeholder="e.g. DXQ-12345, client name, subject or sender email"
             value={values.search}
             onChange={set('search')}
           />

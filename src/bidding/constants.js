@@ -51,14 +51,13 @@ export const ORDER_TYPES = [
   { code: 'O', label: 'O' },
 ];
 
-// Markets offered for a target group in the Specs matrix.
-export const SPEC_MARKETS = ['US', 'UK', 'CA', 'IN', 'AU', 'DE', 'FR', 'JP', 'SG', 'MY', 'PH', 'AE'];
-
 export const MAX_TARGET_GROUPS = 10;
+// Extra rows a user can add to the Specs matrix with "Add Row" (discounts, fees, notes...).
+export const MAX_CUSTOM_ROWS = 10;
 
 // Response target for a bid email, in hours. Drives the turnaround indicator on the Bids Q.
 export const BID_TAT_HOURS = 24;
 
-// Bid IDs look like "18 DXD 12345": day of the month the email arrived, the DXD tag, then a running number.
-export const BID_CODE_TAG = 'DXD';
-export const FIRST_BID_NUMBER = 12345;
+// Bid IDs look like "DXQ-48213": the DXQ- prefix and a random number that no other bid uses.
+export const BID_CODE_PREFIX = 'DXQ-';
+export const BID_CODE_DIGITS = 5;

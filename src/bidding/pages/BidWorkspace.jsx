@@ -102,7 +102,7 @@ export default function BidWorkspace() {
   const copyQuoteToEmail = () => {
     const quote = quoteText(specsDraft);
     if (!quote) {
-      toast('warning', 'Add N plus LOI and IR (or a manual CPI) for at least one target group first.');
+      toast('warning', 'Select a market and enter its N, plus LOI and IR (or a manual CPI), for at least one target group first.');
       return;
     }
     const draft = reply || buildReply('reply', bid, bid.assignedTo || currentUser.name);

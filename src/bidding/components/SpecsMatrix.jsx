@@ -1,35 +1,98 @@
-import { countryName } from '../../data/constants';
-import { SPEC_MARKETS } from '../constants';
+import Select from 'react-select';
+import { COUNTRIES, countryName } from '../../data/constants';
+import { selectPortalProps, selectStyles } from '../../components/ui/FormBits';
 import { formatUsd } from '../format';
-import { SPEC_ROWS, lineTotal, specsTotal, suggestedCpiFor } from '../specs';
+import { SPEC_ROWS, customRowType, hasPricingRows, lineTotal, newMarket, specsTotal, subtotal, suggestedCpiFor } from '../specs';
 
-const NUMBER_ROWS = {
-  n: { min: 1, step: 1, suffix: '', placeholder: 'e.g. 500' },
+const MARKET_OPTIONS = COUNTRIES.map((c) => ({ value: c.code, label: `${c.name} (${c.code})` }));
+const OPTION_BY_CODE = Object.fromEntries(MARKET_OPTIONS.map((o) => [o.value, o]));
+
+const NUMBER_FIELDS = {
   loi: { min: 1, step: 1, suffix: 'min', placeholder: 'e.g. 15' },
   ir: { min: 0, step: 'any', suffix: '%', placeholder: 'e.g. 40' },
+  n: { min: 1, step: 1, suffix: '', placeholder: 'e.g. 500' },
+};
+
+// Input settings per custom row type.
+const CUSTOM_FIELDS = {
+  text: { type: 'text', placeholder: 'e.g. 50/50 gender' },
+  number: { type: 'number', step: 'any', placeholder: 'e.g. 25' },
+  fee: { type: 'number', min: 0, step: '0.01', prefix: '$', placeholder: 'e.g. 250' },
+  discountAmount: { type: 'number', min: 0, step: '0.01', prefix: '−$', placeholder: 'e.g. 100' },
+  discountPercent: { type: 'number', min: 0, max: 100, step: 'any', suffix: '%', placeholder: 'e.g. 10' },
+};
+
+// react-select sized like the matrix's small inputs; the arrow keeps the same inset as the text.
+const marketSelectStyles = (hasError) => {
+  const base = selectStyles(hasError);
+  return {
+    ...base,
+    control: (b, s) => ({ ...base.control(b, s), minHeight: 31, fontSize: 14 }),
+    dropdownIndicator: (b) => ({ ...b, padding: '4px 8px' }),
+    multiValueLabel: (b) => ({ ...b, fontSize: 12, fontWeight: 700 }),
+  };
+};
+
+// Markets picked across all target groups, in the order they were first picked.
+const marketsInUse = (columns) => {
+  const codes = [];
+  columns.forEach((c) => c.markets.forEach((m) => !codes.includes(m.code) && codes.push(m.code)));
+  return codes;
 };
 
 function CellError({ message }) {
   return message ? <div className="invalid-feedback d-block">{message}</div> : null;
 }
 
+// Row heading with its "include in the quote" tick box. `checkable` false keeps the spacing without a box.
+function RowHead({ id, label, hint, checked, onCheck, checkable = true, className = '' }) {
+  return (
+    <th scope="row" className={`dx-bid-spec-col ${className}`}>
+      {checkable ? (
+        <div className="dx-check mb-0">
+          <input id={id} type="checkbox" checked={checked} onChange={(e) => onCheck(e.target.checked)} />
+          <label htmlFor={id} className="dx-bid-spec-label">
+            {label}
+            <small>{hint}</small>
+          </label>
+        </div>
+      ) : (
+        <div className="dx-bid-spec-label dx-bid-spec-label-plain">
+          {label}
+          <small>{hint}</small>
+        </div>
+      )}
+    </th>
+  );
+}
+
 /**
- * Editable feasibility / pricing matrix: one column per target group, one row per spec.
- * CPI is suggested from the rate card until it is typed over (manual override, resettable).
+ * Editable feasibility / pricing matrix: one column per target group.
+ * LOI, IR and markets are set per target group. Each selected market adds its own N and CPI rows; CPI is
+ * suggested from the assigned rate card until it is typed over. Custom rows ("Add Row") follow, then totals.
  */
-export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn }) {
+export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, onRemoveRow, disabled = false }) {
   const setColumn = (id, patch) => onChange({ ...specs, columns: specs.columns.map((c) => (c.id === id ? { ...c, ...patch } : c)) });
+  const setMarket = (col, code, patch) => setColumn(col.id, { markets: col.markets.map((m) => (m.code === code ? { ...m, ...patch } : m)) });
+  const setCustom = (col, rowId, value) => setColumn(col.id, { custom: { ...col.custom, [rowId]: value } });
+  const setRow = (id, patch) => onChange({ ...specs, rows: specs.rows.map((r) => (r.id === id ? { ...r, ...patch } : r)) });
   const setInclude = (key, value) => onChange({ ...specs, include: { ...specs.include, [key]: value } });
   const err = (col, key) => errors[col.id]?.[key] || '';
-  const total = specsTotal(specs);
-  const single = specs.columns.length <= 1;
 
-  const numberCell = (col, row) => {
-    const cfg = NUMBER_ROWS[row.key];
-    const message = err(col, row.key);
+  // Keeps N / CPI already entered for markets that stay selected.
+  const setMarkets = (col, codes) =>
+    setColumn(col.id, { markets: codes.map((code) => col.markets.find((m) => m.code === code) || newMarket(code)) });
+
+  const markets = marketsInUse(specs.columns);
+  const pricing = hasPricingRows(specs);
+  const single = specs.columns.length <= 1;
+  const colCount = specs.columns.length;
+
+  const numberInput = ({ value, onValue, field, label, message }) => {
+    const cfg = NUMBER_FIELDS[field];
     return (
       <>
-        <div className={`input-group input-group-sm ${message ? 'is-invalid' : ''}`}>
+        <div className="input-group input-group-sm">
           <input
             type="number"
             inputMode="decimal"
@@ -37,9 +100,9 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn })
             step={cfg.step}
             className={`form-control ${message ? 'is-invalid' : ''}`}
             placeholder={cfg.placeholder}
-            value={col[row.key]}
-            onChange={(e) => setColumn(col.id, { [row.key]: e.target.value })}
-            aria-label={`${row.label} for ${col.label || 'target group'}`}
+            value={value}
+            onChange={(e) => onValue(e.target.value)}
+            aria-label={label}
           />
           {cfg.suffix ? (
             <div className="input-group-append">
@@ -52,19 +115,19 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn })
     );
   };
 
-  const cpiCell = (col) => {
+  const cpiCell = (col, market) => {
     const suggested = suggestedCpiFor(col, specs);
-    const message = err(col, 'cpi');
-    const value = col.cpiManual ? col.cpi : suggested === null ? '' : String(suggested);
+    const message = err(col, `cpi:${market.code}`);
+    const value = market.cpiManual ? market.cpi : suggested === null ? '' : String(suggested);
     let hint;
-    if (col.cpiManual) {
+    if (market.cpiManual) {
       hint = (
         <>
           Manual override
           {suggested !== null ? (
             <>
               {' · '}
-              <button type="button" className="btn btn-link p-0 dx-bid-cpi-reset" onClick={() => setColumn(col.id, { cpi: '', cpiManual: false })}>
+              <button type="button" className="btn btn-link p-0 dx-bid-cpi-reset" onClick={() => setMarket(col, market.code, { cpi: '', cpiManual: false })}>
                 use rate card ({formatUsd(suggested)})
               </button>
             </>
@@ -88,8 +151,8 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn })
             className={`form-control dx-bid-cpi-input ${message ? 'is-invalid' : ''}`}
             placeholder="—"
             value={value}
-            onChange={(e) => setColumn(col.id, { cpi: e.target.value, cpiManual: true })}
-            aria-label={`CPI for ${col.label || 'target group'}`}
+            onChange={(e) => setMarket(col, market.code, { cpi: e.target.value, cpiManual: true })}
+            aria-label={`CPI in ${countryName(market.code)} for ${col.label || 'target group'}`}
           />
         </div>
         <CellError message={message} />
@@ -98,32 +161,106 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn })
     );
   };
 
-  const marketCell = (col) => {
-    const message = err(col, 'market');
+  const marketsCell = (col) => {
+    const message = err(col, 'markets');
     return (
       <>
-        <select
-          className={`form-control form-control-sm ${message ? 'is-invalid' : ''}`}
-          value={col.market}
-          onChange={(e) => setColumn(col.id, { market: e.target.value })}
-          aria-label={`Market for ${col.label || 'target group'}`}
-        >
-          <option value="">--Choose--</option>
-          {SPEC_MARKETS.map((code) => (
-            <option key={code} value={code}>
-              {code} – {countryName(code)}
-            </option>
-          ))}
-        </select>
+        <Select
+          isMulti
+          inputId={`spec-markets-${col.id}`}
+          aria-label={`Markets for ${col.label || 'target group'}`}
+          options={MARKET_OPTIONS}
+          value={col.markets.map((m) => OPTION_BY_CODE[m.code] || { value: m.code, label: m.code })}
+          onChange={(selected) => setMarkets(col, (selected || []).map((o) => o.value))}
+          formatOptionLabel={(o, { context }) => (context === 'value' ? o.value : o.label)}
+          placeholder="Select markets…"
+          noOptionsMessage={() => 'No matching country'}
+          closeMenuOnSelect={false}
+          isClearable={false}
+          isDisabled={disabled}
+          styles={marketSelectStyles(Boolean(message))}
+          {...selectPortalProps}
+        />
         <CellError message={message} />
       </>
     );
   };
 
-  const cell = (col, row) => {
-    if (row.key === 'cpi') return cpiCell(col);
-    if (row.key === 'market') return marketCell(col);
-    return numberCell(col, row);
+  const customCell = (col, row) => {
+    const cfg = CUSTOM_FIELDS[row.type];
+    const message = err(col, `row:${row.id}`);
+    return (
+      <>
+        <div className="input-group input-group-sm">
+          {cfg.prefix ? (
+            <div className="input-group-prepend">
+              <span className="input-group-text">{cfg.prefix}</span>
+            </div>
+          ) : null}
+          <input
+            type={cfg.type}
+            inputMode={cfg.type === 'number' ? 'decimal' : undefined}
+            min={cfg.min}
+            max={cfg.max}
+            step={cfg.step}
+            maxLength={cfg.type === 'text' ? 120 : undefined}
+            className={`form-control ${message ? 'is-invalid' : ''}`}
+            placeholder={cfg.placeholder}
+            value={col.custom?.[row.id] ?? ''}
+            onChange={(e) => setCustom(col, row.id, e.target.value)}
+            aria-label={`${row.label || customRowType(row.type).name} for ${col.label || 'target group'}`}
+          />
+          {cfg.suffix ? (
+            <div className="input-group-append">
+              <span className="input-group-text">{cfg.suffix}</span>
+            </div>
+          ) : null}
+        </div>
+        <CellError message={message} />
+      </>
+    );
+  };
+
+  const customRowHead = (row) => {
+    const t = customRowType(row.type);
+    const labelError = errors[`row:${row.id}`]?.label || '';
+    return (
+      <th scope="row" className="dx-bid-spec-col">
+        <div className="dx-bid-custom-head">
+          {t.pricing ? (
+            <span className="dx-bid-custom-tick" aria-hidden="true" />
+          ) : (
+            <input
+              type="checkbox"
+              className="dx-bid-custom-check"
+              checked={row.include}
+              onChange={(e) => setRow(row.id, { include: e.target.checked })}
+              aria-label={`Include ${row.label || 'this row'} in the quote`}
+            />
+          )}
+          <div className="dx-bid-custom-main">
+            <input
+              className={`form-control form-control-sm dx-bid-custom-label ${labelError ? 'is-invalid' : ''}`}
+              value={row.label}
+              maxLength={40}
+              onChange={(e) => setRow(row.id, { label: e.target.value })}
+              aria-label={`Name of the ${t.name} row`}
+            />
+            <small className="dx-bid-custom-type">{t.pricing ? `${t.name} · always in the quote` : t.name}</small>
+            <CellError message={labelError} />
+          </div>
+          <button
+            type="button"
+            className="close dx-bid-col-remove"
+            onClick={() => onRemoveRow(row)}
+            title="Remove row"
+            aria-label={`Remove the ${row.label || t.name} row`}
+          >
+            <span aria-hidden="true">&times;</span>
+          </button>
+        </div>
+      </th>
+    );
   };
 
   return (
@@ -163,32 +300,143 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn })
           </tr>
         </thead>
         <tbody>
-          {SPEC_ROWS.map((row) => (
-            <tr key={row.key} className={row.key === 'cpi' ? 'dx-bid-cpi-row' : ''}>
-              <th scope="row" className="dx-bid-spec-col">
-                <div className="dx-check mb-0">
-                  <input
-                    id={`spec-include-${row.key}`}
-                    type="checkbox"
-                    checked={specs.include[row.key] !== false}
-                    onChange={(e) => setInclude(row.key, e.target.checked)}
-                  />
-                  <label htmlFor={`spec-include-${row.key}`} className="dx-bid-spec-label">
-                    {row.label}
-                    <small>{row.hint}</small>
-                  </label>
-                </div>
-              </th>
+          {['loi', 'ir'].map((key) => (
+            <tr key={key}>
+              <RowHead
+                id={`spec-include-${key}`}
+                label={SPEC_ROWS[key].label}
+                hint={SPEC_ROWS[key].hint}
+                checked={specs.include[key] !== false}
+                onCheck={(v) => setInclude(key, v)}
+              />
               {specs.columns.map((col) => (
-                <td key={col.id}>{cell(col, row)}</td>
+                <td key={col.id}>
+                  {numberInput({
+                    value: col[key],
+                    onValue: (v) => setColumn(col.id, { [key]: v }),
+                    field: key,
+                    label: `${SPEC_ROWS[key].label} for ${col.label || 'target group'}`,
+                    message: err(col, key),
+                  })}
+                </td>
+              ))}
+            </tr>
+          ))}
+
+          <tr className="dx-bid-market-row">
+            <RowHead
+              id="spec-include-market"
+              label={SPEC_ROWS.market.label}
+              hint={SPEC_ROWS.market.hint}
+              checked={specs.include.market !== false}
+              onCheck={(v) => setInclude('market', v)}
+            />
+            {specs.columns.map((col) => (
+              <td key={col.id}>{marketsCell(col)}</td>
+            ))}
+          </tr>
+
+          {markets.length === 0 ? (
+            <tr>
+              <td colSpan={colCount + 1} className="dx-bid-market-empty">
+                Select markets in the Mkt row. Each market gets its own N and CPI.
+              </td>
+            </tr>
+          ) : null}
+
+          {markets.map((code, index) => {
+            const first = index === 0;
+            return [
+              <tr key={`${code}-head`} className="dx-bid-market-head">
+                <th scope="rowgroup" colSpan={colCount + 1}>
+                  <span className="dx-bid-market-code">{code}</span> {countryName(code)}
+                </th>
+              </tr>,
+              <tr key={`${code}-n`}>
+                <RowHead
+                  id="spec-include-n"
+                  label={SPEC_ROWS.n.label}
+                  hint={first ? SPEC_ROWS.n.hint : `Sample size in ${code}`}
+                  checked={specs.include.n !== false}
+                  onCheck={(v) => setInclude('n', v)}
+                  checkable={first}
+                />
+                {specs.columns.map((col) => {
+                  const market = col.markets.find((m) => m.code === code);
+                  if (!market) {
+                    return (
+                      <td key={col.id} rowSpan={2} className="dx-bid-market-missing">
+                        <span>Not in this target group</span>
+                        <button
+                          type="button"
+                          className="btn btn-link btn-sm p-0"
+                          onClick={() => setMarkets(col, [...col.markets.map((m) => m.code), code])}
+                        >
+                          + Add {code}
+                        </button>
+                      </td>
+                    );
+                  }
+                  return (
+                    <td key={col.id}>
+                      {numberInput({
+                        value: market.n,
+                        onValue: (v) => setMarket(col, code, { n: v }),
+                        field: 'n',
+                        label: `N in ${countryName(code)} for ${col.label || 'target group'}`,
+                        message: err(col, `n:${code}`),
+                      })}
+                    </td>
+                  );
+                })}
+              </tr>,
+              <tr key={`${code}-cpi`} className="dx-bid-cpi-row">
+                <RowHead
+                  id="spec-include-cpi"
+                  label={SPEC_ROWS.cpi.label}
+                  hint={first ? SPEC_ROWS.cpi.hint : `Cost per interview in ${code}`}
+                  checked={specs.include.cpi !== false}
+                  onCheck={(v) => setInclude('cpi', v)}
+                  checkable={first}
+                />
+                {specs.columns.map((col) => {
+                  const market = col.markets.find((m) => m.code === code);
+                  return market ? <td key={col.id}>{cpiCell(col, market)}</td> : null;
+                })}
+              </tr>,
+            ];
+          })}
+
+          {specs.rows.length ? (
+            <tr className="dx-bid-market-head">
+              <th scope="rowgroup" colSpan={colCount + 1}>
+                Additional rows
+              </th>
+            </tr>
+          ) : null}
+          {specs.rows.map((row) => (
+            <tr key={row.id} className={customRowType(row.type).pricing ? 'dx-bid-pricing-row' : ''}>
+              {customRowHead(row)}
+              {specs.columns.map((col) => (
+                <td key={col.id}>{customCell(col, row)}</td>
               ))}
             </tr>
           ))}
         </tbody>
         <tfoot>
+          {pricing ? (
+            <tr className="dx-total-row">
+              <th scope="row" className="dx-bid-spec-col">
+                Subtotal (N × CPI)
+              </th>
+              {specs.columns.map((col) => (
+                <td key={col.id}>{formatUsd(subtotal(col, specs))}</td>
+              ))}
+            </tr>
+          ) : null}
           <tr className="dx-total-row">
             <th scope="row" className="dx-bid-spec-col">
-              Line Total (N × CPI)
+              {pricing ? 'Line Total (after fees & discounts)' : 'Line Total (N × CPI)'}
             </th>
             {specs.columns.map((col) => (
               <td key={col.id}>{formatUsd(lineTotal(col, specs))}</td>
@@ -198,7 +446,7 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn })
             <th scope="row" className="dx-bid-spec-col">
               Total Bid Value (USD)
             </th>
-            <td colSpan={specs.columns.length}>{formatUsd(total)}</td>
+            <td colSpan={colCount}>{formatUsd(specsTotal(specs))}</td>
           </tr>
         </tfoot>
       </table>

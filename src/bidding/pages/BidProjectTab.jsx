@@ -3,15 +3,15 @@ import { Link, useLocation, useOutletContext } from 'react-router-dom';
 import { Field, RadioGroup } from '../../components/ui/FormBits';
 import { ButtonSpinner, ErrorState, Spinner } from '../../components/ui/States';
 import { useApp } from '../../context/AppContext';
-import { PM_NAMES, countryName } from '../../data/constants';
+import { countryName } from '../../data/constants';
 import { formatDateTime } from '../../utils/format';
 import { biddingApi } from '../api/biddingApi';
 import OrderQueue from '../components/OrderQueue';
-import { BID_STATUS, ORDER_TYPES, PM_INBOX, UNASSIGNED } from '../constants';
+import { BID_STATUS, ORDER_TYPES, PM_INBOX } from '../constants';
 import { formatUsd } from '../format';
-import { isComplete, scopeRows, specsTotal } from '../specs';
+import { isComplete, scopeRows, signedUsd, specsTotal } from '../specs';
 
-const BLANK_ORDER = { orderType: ORDER_TYPES[0].code, pmName: '', notes: '' };
+const BLANK_ORDER = { orderType: ORDER_TYPES[0].code, notes: '' };
 
 const show = (v, suffix = '') => (Number.isFinite(v) ? `${v.toLocaleString('en-US')}${suffix}` : '—');
 
@@ -76,11 +76,7 @@ export default function BidProjectTab() {
     setRaising(true);
     try {
       const { bid: saved, order } = await biddingApi.raiseOrder(bid.id, form, currentUser.name);
-      toast(
-        'success',
-        `Order ${order.projectId} raised and sent to ${PM_INBOX}${order.pmName ? `, assigned to ${order.pmName}` : ''}. ${saved.code} is now ${BID_STATUS.ORDERED}.`,
-        { timeout: 6000 },
-      );
+      toast('success', `Order ${order.projectId} raised and added to the PM queue. ${saved.code} is now ${BID_STATUS.ORDERED}.`, { timeout: 6000 });
       setBid(saved);
       setHighlightId(order.id);
       setForm(BLANK_ORDER);
@@ -102,7 +98,8 @@ export default function BidProjectTab() {
   } else if (!complete) {
     blockedNote = (
       <div className="alert alert-warning py-2 small">
-        Complete N, LOI, IR, CPI and Mkt for every target group on the <Link to={`${basePath}/specs`}>Specs tab</Link> before raising an order.
+        Every target group needs LOI, IR, at least one market, and N and CPI for each market. Complete them on the{' '}
+        <Link to={`${basePath}/specs`}>Specs tab</Link> before raising an order.
       </div>
     );
   }
@@ -142,19 +139,53 @@ export default function BidProjectTab() {
                       </th>
                     </tr>
                   </thead>
-                  <tbody>
-                    {scope.map((r) => (
-                      <tr key={r.id}>
-                        <td>{r.label || '—'}</td>
-                        <td title={r.market ? countryName(r.market) : undefined}>{r.market || '—'}</td>
-                        <td className="text-right">{show(r.n)}</td>
-                        <td className="text-right">{show(r.loi, ' min')}</td>
-                        <td className="text-right">{show(r.ir, '%')}</td>
-                        <td className="text-right">{Number.isFinite(r.cpi) ? formatUsd(r.cpi) : '—'}</td>
-                        <td className="text-right">{formatUsd(r.total)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
+                  {scope.map((g) => (
+                    <tbody key={g.id} className="dx-bid-scope-group">
+                      {g.markets.length ? (
+                        g.markets.map((m, i) => (
+                          <tr key={m.code}>
+                            {i === 0 ? (
+                              <td rowSpan={g.markets.length} className="font-weight-bold">
+                                {g.label || '—'}
+                              </td>
+                            ) : null}
+                            <td title={countryName(m.code)}>{m.code}</td>
+                            <td className="text-right">{show(m.n)}</td>
+                            <td className="text-right">{show(g.loi, ' min')}</td>
+                            <td className="text-right">{show(g.ir, '%')}</td>
+                            <td className="text-right">{Number.isFinite(m.cpi) ? formatUsd(m.cpi) : '—'}</td>
+                            <td className="text-right">{formatUsd(m.total)}</td>
+                          </tr>
+                        ))
+                      ) : (
+                        <tr>
+                          <td className="font-weight-bold">{g.label || '—'}</td>
+                          <td colSpan={6} className="text-muted">
+                            No markets selected
+                          </td>
+                        </tr>
+                      )}
+                      {g.adjustments.map((a, i) => (
+                        <tr key={`adj-${i}`} className="dx-bid-scope-extra">
+                          <td colSpan={6}>{a.label}</td>
+                          <td className="text-right">{signedUsd(a.amount)}</td>
+                        </tr>
+                      ))}
+                      {g.adjustments.length ? (
+                        <tr className="dx-bid-scope-extra font-weight-bold">
+                          <td colSpan={6}>{g.label || 'Target group'} total</td>
+                          <td className="text-right">{formatUsd(g.total)}</td>
+                        </tr>
+                      ) : null}
+                      {g.notes.map((n, i) => (
+                        <tr key={`note-${i}`} className="dx-bid-scope-extra">
+                          <td colSpan={7}>
+                            {n.label}: {n.value}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  ))}
                   <tfoot>
                     <tr className="dx-total-row">
                       <td colSpan={6}>Total bid value ({savedSpecs.segment})</td>
@@ -189,21 +220,6 @@ export default function BidProjectTab() {
                   value={form.orderType}
                   onChange={(v) => setForm((f) => ({ ...f, orderType: v }))}
                 />
-              </Field>
-              <Field label="Assign PM" htmlFor="order-pm" hint={`Every order is sent to ${PM_INBOX}`}>
-                <select
-                  id="order-pm"
-                  className="form-control"
-                  value={form.pmName || UNASSIGNED}
-                  onChange={(e) => setForm((f) => ({ ...f, pmName: e.target.value === UNASSIGNED ? '' : e.target.value }))}
-                >
-                  <option value={UNASSIGNED}>Unassigned (PM team picks it up)</option>
-                  {PM_NAMES.map((n) => (
-                    <option key={n} value={n}>
-                      Assigned: {n}
-                    </option>
-                  ))}
-                </select>
               </Field>
               <Field label="Notes for PM" htmlFor="order-notes" hint="Optional">
                 <textarea

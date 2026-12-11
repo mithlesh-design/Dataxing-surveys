@@ -7,26 +7,36 @@ import { PM_NAMES, PROJECT_ID_PREFIX } from '../../data/constants';
 import { toYmd } from '../../utils/format';
 import { uuid } from '../../utils/ids';
 import {
-  BID_CODE_TAG,
   BID_OWNERS,
   BID_STAGES,
   BID_STATUS,
   BID_STATUSES,
   BIDS_INBOX,
   BIDS_INBOX_NAME,
-  FIRST_BID_NUMBER,
   ORDER_TYPES,
   SEGMENTS,
   UNASSIGNED,
   needsReason,
 } from '../constants';
-import { RATE_CARDS } from '../rateCards';
-import { emptySpecs, normalizeColumn, quoteText, scopeRows, specsFromBid, specsShapeError, specsTotal, validateSpecs } from '../specs';
-import { emailListError, formatBidCode, formatUsd, isEmail, parseEmailList, statusText } from '../format';
+import { DEFAULT_RATE_CARD } from '../rateCards';
+import {
+  DEFAULT_INCLUDE,
+  emptySpecs,
+  normalizeColumn,
+  normalizeRow,
+  quoteText,
+  scopeRows,
+  specsFromBid,
+  specsShapeError,
+  specsTotal,
+  validateSpecs,
+} from '../specs';
+import { emailListError, formatUsd, isEmail, parseEmailList, randomBidCode, statusText } from '../format';
 import { buildBiddingSeed, inboundMessage, inboxSeed } from './seed';
 
 const DB_KEY = 'dx-bidding-db';
-const DB_VERSION = 2;
+// Version 3: DXQ- Bid IDs, N / CPI per market, custom rows. Older demo data is replaced by a fresh seed.
+const DB_VERSION = 3;
 // Same switch as surveyApi: localStorage "dx-fail-rate" between 0 and 1 simulates flaky network calls.
 const FAIL_RATE_KEY = 'dx-fail-rate';
 // Emails pulled from the inbox per "Sync Emails" click.
@@ -65,23 +75,24 @@ const orderSnapshot = (bid) => {
   return { scope: scopeRows(specs), total: specsTotal(specs) };
 };
 
+// A random DXQ- Bid ID that no bid in `taken` (a Set of codes) uses yet. The new code is added to `taken`.
+const uniqueBidCode = (taken) => {
+  let code = randomBidCode();
+  while (taken.has(code)) code = randomBidCode();
+  taken.add(code);
+  return code;
+};
+
 const freshDb = () => {
-  let number = FIRST_BID_NUMBER;
+  const taken = new Set();
   const seeded = buildBiddingSeed({
     quoteFor: (bid) => quoteText(specsFromBid(bid)),
-    codeFor: (receivedAt) => formatBidCode(receivedAt, number++),
+    codeFor: () => uniqueBidCode(taken),
     nextProjectNumber,
   });
   seeded.orders.forEach((o) => Object.assign(o, orderSnapshot(seeded.bids.find((b) => b.id === o.bidId))));
-  return { version: DB_VERSION, bids: seeded.bids, orders: seeded.orders, inbox: inboxSeed(), nextBidNumber: number };
+  return { version: DB_VERSION, bids: seeded.bids, orders: seeded.orders, inbox: inboxSeed() };
 };
-
-// Version 1 tagged bid IDs "DXB" ("10 DXB 12351"); they are "DXD" now. Rewrite the IDs wherever they were
-// stored (bids, PM orders, activity text) so saved demo data keeps its bids instead of being reseeded.
-const migrateV1 = (raw) => ({
-  ...JSON.parse(raw.replace(/\b(\d{2}) DXB (\d+)\b/g, `$1 ${BID_CODE_TAG} $2`)),
-  version: DB_VERSION,
-});
 
 const loadDb = () => {
   if (db) return db;
@@ -91,11 +102,6 @@ const loadDb = () => {
       const parsed = JSON.parse(raw);
       if (parsed.version === DB_VERSION) {
         db = parsed;
-        return db;
-      }
-      if (parsed.version === 1) {
-        db = migrateV1(raw);
-        persist();
         return db;
       }
     }
@@ -209,11 +215,9 @@ const requireText = (value, message, field) => {
 };
 
 const newBid = (state, { client, contactName, contactEmail, subject, segment, assignedTo, receivedAt, thread }) => {
-  const number = state.nextBidNumber;
-  state.nextBidNumber += 1;
   return {
     id: uuid(),
-    code: formatBidCode(receivedAt, number),
+    code: uniqueBidCode(new Set(state.bids.map((b) => b.code))),
     client,
     contactName,
     contactEmail,
@@ -352,18 +356,32 @@ export const biddingApi = {
       return view(state, bid);
     }),
 
+  // The rate card is assigned by the system: whatever rateCardId the client sends is ignored.
   saveSpecs: (id, specs, who) =>
     mutate((state) => {
       const bid = findBid(state, id);
-      const shapeError = specsShapeError(specs);
+      const rows = (Array.isArray(specs.rows) ? specs.rows : []).map(normalizeRow);
+      const next = {
+        segment: specs.segment,
+        rateCardId: bid.specs?.rateCardId || DEFAULT_RATE_CARD,
+        include: { ...DEFAULT_INCLUDE, ...(specs.include || {}) },
+        rows,
+        columns: (Array.isArray(specs.columns) ? specs.columns : []).map((c) => normalizeColumn(c, rows)),
+      };
+      const shapeError = specsShapeError(next);
       if (shapeError) throw new ApiError(shapeError);
-      if (!RATE_CARDS.some((c) => c.id === specs.rateCardId)) throw new ApiError('Choose a rate card.');
-      if (Object.keys(validateSpecs(specs)).length) throw new ApiError('Some specs need attention.', { field: 'specs' });
-      if (bid.segment !== specs.segment) log(bid, who, 'specs', `Segment changed from ${bid.segment} to ${specs.segment}`);
-      bid.segment = specs.segment;
-      bid.specs = { rateCardId: specs.rateCardId, include: { ...specs.include }, columns: specs.columns.map(normalizeColumn) };
-      const count = bid.specs.columns.length;
-      log(bid, who, 'specs', `Specs saved: ${count} target group${count === 1 ? '' : 's'}, total ${formatUsd(specsTotal(specsFromBid(bid)))}`);
+      if (Object.keys(validateSpecs(next)).length) throw new ApiError('Some specs need attention.', { field: 'specs' });
+      if (bid.segment !== next.segment) log(bid, who, 'specs', `Segment changed from ${bid.segment} to ${next.segment}`);
+      bid.segment = next.segment;
+      bid.specs = { rateCardId: next.rateCardId, include: next.include, rows: next.rows, columns: next.columns };
+      const groups = next.columns.length;
+      const markets = next.columns.reduce((sum, c) => sum + c.markets.length, 0);
+      log(
+        bid,
+        who,
+        'specs',
+        `Specs saved: ${groups} target group${groups === 1 ? '' : 's'}, ${markets} market${markets === 1 ? '' : 's'}, total ${formatUsd(specsTotal(specsFromBid(bid)))}`,
+      );
       return view(state, bid);
     }),
 
@@ -405,15 +423,15 @@ export const biddingApi = {
     request((state) => clone(state.orders.slice().sort((a, b) => (a.receivedAt < b.receivedAt ? -1 : 1))), { min: 250, max: 500 }),
 
   // Hands the bid over to the PM team: creates a DXD project ID and marks the bid Ordered.
-  raiseOrder: (id, { orderType, pmName = '', notes = '' }, who) =>
+  // Orders start unassigned; the PM team picks them up from the queue.
+  raiseOrder: (id, { orderType, notes = '' }, who) =>
     mutate(
       (state) => {
         const bid = findBid(state, id);
         if (!ORDER_TYPES.some((t) => t.code === orderType)) throw new ApiError('Choose an order type.', { field: 'orderType' });
-        if (pmName && !PM_NAMES.includes(pmName)) throw new ApiError('Unknown PM.', { field: 'pmName' });
         const specs = specsFromBid(bid);
         if (!specs.columns.length || Object.keys(validateSpecs(specs, { complete: true })).length) {
-          throw new ApiError('Complete N, LOI, IR, CPI and Mkt for every target group on the Specs tab first.', { status: 422 });
+          throw new ApiError('Complete LOI, IR, markets, and N and CPI for each market on the Specs tab first.', { status: 422 });
         }
         const now = new Date().toISOString();
         const number = nextProjectNumber(state.orders);
@@ -425,15 +443,15 @@ export const biddingApi = {
           bidCode: bid.code,
           client: bid.client,
           orderType,
-          pmName,
+          pmName: '',
           notes: String(notes || '').trim(),
           receivedAt: now,
-          assignedAt: pmName ? now : null,
+          assignedAt: null,
           raisedBy: who,
           ...orderSnapshot(bid),
         };
         state.orders.push(order);
-        log(bid, who, 'order', `Order ${order.projectId} raised (type ${orderType}) and sent to ${pmName || 'the PM queue'}`);
+        log(bid, who, 'order', `Order ${order.projectId} raised (type ${orderType}) and sent to the PM queue`);
         setBidStatus(bid, BID_STATUS.ORDERED, '', who);
         return { bid: view(state, bid), order };
       },

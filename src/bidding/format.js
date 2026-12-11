@@ -1,9 +1,10 @@
-import { BID_CODE_TAG, BID_STATUS, BID_TAT_HOURS } from './constants';
+import { BID_CODE_DIGITS, BID_CODE_PREFIX, BID_STATUS, BID_TAT_HOURS } from './constants';
 
-const pad2 = (n) => String(n).padStart(2, '0');
-
-// "18 DXD 12345" for a bid received on the 18th with running number 12345.
-export const formatBidCode = (receivedAt, number) => `${pad2(new Date(receivedAt).getDate())} ${BID_CODE_TAG} ${number}`;
+// A random Bid ID such as "DXQ-48213". The API retries until the ID is not used by another bid.
+export const randomBidCode = () => {
+  const min = 10 ** (BID_CODE_DIGITS - 1);
+  return `${BID_CODE_PREFIX}${min + Math.floor(Math.random() * 9 * min)}`;
+};
 
 export const formatUsd = (value) =>
   `$${(Number.isFinite(value) ? value : 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
