@@ -47,18 +47,36 @@ export const UNASSIGNED = 'Unassigned';
 
 export const SEGMENTS = ['B2B', 'B2C', 'Other'];
 
-// Order types on the Project tab. `code` is stored on the order; rename `label` here once the names are final.
+// Order types (methodology) offered when raising an order. `code` is stored on the order.
+// "Others" asks for the methodology details in a text box.
+export const ORDER_TYPE_OTHERS = 'OTHERS';
 export const ORDER_TYPES = [
-  { code: 'B', label: 'B' },
-  { code: 'O', label: 'O' },
+  { code: 'SO', label: 'SO' },
+  { code: 'SP/DP', label: 'SP/DP' },
+  { code: 'QUAL', label: 'QUAL' },
+  { code: ORDER_TYPE_OTHERS, label: 'Others' },
 ];
+
+// Device compatibility of the survey, chosen on the Specs tab. `quote` is the line the quote email shows.
+export const DEVICE_OPTIONS = [
+  { value: 'agnostic', label: 'Device Agnostic', quote: 'Survey to be device agnostic' },
+  { value: 'desktop', label: 'Laptop/Desktop', quote: 'Survey to be Laptop/Desktop only' },
+  { value: 'tablet', label: 'Tablet', quote: 'Survey to be Tablet only' },
+  { value: 'mobile', label: 'Mobile', quote: 'Survey to be Mobile only' },
+];
+export const DEFAULT_DEVICE = 'agnostic';
+export const deviceOption = (value) => DEVICE_OPTIONS.find((d) => d.value === value) || DEVICE_OPTIONS[0];
+
+// Orders below this value (USD) need approval before they can be raised.
+export const MIN_ORDER_VALUE_USD = 150;
+// Who can approve an order below the minimum. Rename to the real approvers; a backend should only let them approve.
+export const ORDER_APPROVERS = ['Sales Head', 'Operations Head'];
 
 export const MAX_TARGET_GROUPS = 10;
 // Extra rows a user can add to the Specs matrix with "Add Row" (discounts, fees, notes...).
 export const MAX_CUSTOM_ROWS = 10;
 // Additional services (programming, hosting, data processing...) quoted below the sample cost.
 export const MAX_SERVICES = 10;
-export const MAX_FIELDWORK_LENGTH = 40;
 
 // Response target for a bid email, in hours. Drives the turnaround indicator on the Bids Q.
 export const BID_TAT_HOURS = 24;
@@ -66,8 +84,6 @@ export const BID_TAT_HOURS = 24;
 // Orders module: target time for a new order to get a PM, in minutes. Drives the waiting / time-to-assign
 // indicator (amber past half the target, red past it).
 export const ORDER_ASSIGN_TARGET_MINUTES = 60;
-// PM notes on an order ("Notes for PM" when raising it, editable on the Orders page).
-export const MAX_ORDER_NOTES_LENGTH = 500;
 
 // Bid IDs look like "DXQ-48213": the DXQ- prefix and a random number that no other bid uses.
 export const BID_CODE_PREFIX = 'DXQ-';

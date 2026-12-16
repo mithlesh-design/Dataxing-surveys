@@ -80,7 +80,7 @@ export default function OrderFilters({ values, onChange, onApply, onExport, onCl
           <input
             id="of-search"
             className="form-control"
-            placeholder="e.g. DXD-1043, DXQ-12345, client name, subject or client email"
+            placeholder="e.g. DXD-1043, DXQ-12345, client, market (US, India), target group or client email"
             value={values.search}
             onChange={set('search')}
           />

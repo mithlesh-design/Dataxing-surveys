@@ -8,7 +8,8 @@ import useUnsavedChanges from '../../hooks/useUnsavedChanges';
 import { useApp } from '../../context/AppContext';
 import { CLIENTS } from '../../data/constants';
 import { biddingApi } from '../api/biddingApi';
-import { BID_OWNERS, BIDS_INBOX, SEGMENTS, UNASSIGNED } from '../constants';
+import SalesCcField from '../components/SalesCcField';
+import { BID_OWNERS, BIDS_INBOX, DEFAULT_SALES_CC, SEGMENTS, UNASSIGNED } from '../constants';
 import { emailListError, isEmail } from '../format';
 import { BIDDING_PATH, bidPath } from '../paths';
 
@@ -96,7 +97,7 @@ export default function BidCreatePage() {
             <div className="row">
               <div className="col-lg-7">
                 <Field label="Client" required htmlFor="bc-client" error={err('client')}>
-                  <input {...text('client', { list: 'bc-clients', placeholder: 'Client company', maxLength: 80, autoComplete: 'off' })} />
+                  <input {...text('client', { list: 'bc-clients', placeholder: 'Client company', autoComplete: 'off' })} />
                   <datalist id="bc-clients">
                     {CLIENTS.map((c) => (
                       <option key={c} value={c} />
@@ -106,20 +107,27 @@ export default function BidCreatePage() {
                 <div className="form-row">
                   <div className="col-md-6">
                     <Field label="Contact name" htmlFor="bc-contactName">
-                      <input {...text('contactName', { placeholder: 'e.g. Rachel Adams', maxLength: 80 })} />
+                      <input {...text('contactName', { placeholder: 'e.g. Rachel Adams' })} />
                     </Field>
                   </div>
                   <div className="col-md-6">
                     <Field label="Sender email" required htmlFor="bc-contactEmail" error={err('contactEmail')}>
-                      <input {...text('contactEmail', { type: 'email', placeholder: 'name@client.com', maxLength: 120 })} />
+                      <input {...text('contactEmail', { type: 'email', placeholder: 'name@client.com' })} />
                     </Field>
                   </div>
                 </div>
-                <Field label="CC" hint="Optional, separate several with commas" htmlFor="bc-cc" error={err('cc')}>
-                  <input {...text('cc', { maxLength: 300 })} />
+                <Field label="CC" hint={`${DEFAULT_SALES_CC} (DataXing Sales) is always copied`} htmlFor="bc-cc" error={err('cc')}>
+                  <SalesCcField
+                    id="bc-cc"
+                    to={form.contactEmail}
+                    value={form.cc}
+                    onChange={(v) => set('cc', v)}
+                    onBlur={() => touch('cc')}
+                    invalid={Boolean(err('cc'))}
+                  />
                 </Field>
                 <Field label="Subject" required htmlFor="bc-subject" error={err('subject')}>
-                  <input {...text('subject', { placeholder: 'e.g. RFQ: US grocery shoppers, N=500, LOI 15', maxLength: 200 })} />
+                  <input {...text('subject', { placeholder: 'e.g. RFQ: US grocery shoppers, N=500, LOI 15' })} />
                 </Field>
                 <Field label="Client brief" required hint="Paste the request: audience, N, LOI, IR, markets, timing" htmlFor="bc-body" error={err('body')}>
                   <textarea {...text('body', { rows: 10 })} />

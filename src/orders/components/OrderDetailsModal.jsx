@@ -8,10 +8,11 @@ import { formatDateTime } from '../../utils/format';
 import { biddingApi } from '../../bidding/api/biddingApi';
 import { SegmentTag } from '../../bidding/components/BidBits';
 import { formatDuration, formatUsd } from '../../bidding/format';
+import { MIN_ORDER_VALUE_USD } from '../../bidding/constants';
 import { assignmentTime, durationLabel } from '../../bidding/orders';
 import { signedUsd } from '../../bidding/specs';
 import { bidPath } from '../../bidding/paths';
-import { AssignTime, OrderStatusBadge, PmAssignSelect, orderTypeLabel } from './OrderBits';
+import { AssignTime, OrderStatusBadge, PmAssignSelect, ProjectAction } from './OrderBits';
 
 const by = (e) => (e.who ? ` by ${e.who}` : '');
 
@@ -21,16 +22,28 @@ const EVENT_TITLE = {
   reassigned: (e) => `Reassigned from ${e.from} to ${e.pmName}${by(e)}`,
   unassigned: (e) => `Unassigned${e.from ? ` (was ${e.from})` : ''}${by(e)}, back in the queue`,
   notes: (e) => `PM notes updated${by(e)}`,
+  project: (e) => `Project ${e.projectId} created${by(e)}`,
 };
 
-// Every stage of the order with its timestamp: bid email → order generated → waiting → PM assignment(s).
+// Every stage of the order with its timestamp: bid email → (approval below the minimum) → order generated →
+// waiting → PM assignment(s) → project created.
 function Timeline({ order, now }) {
   const items = [];
   if (order.bidReceivedAt) {
     items.push({ key: 'bid', title: `Bid email received (${order.bidCode})`, at: order.bidReceivedAt, tone: 'muted' });
   }
+  if (order.approval) {
+    items.push({
+      key: 'approval',
+      title: `Approved below the ${formatUsd(MIN_ORDER_VALUE_USD)} minimum by ${order.approval.approver}`,
+      at: order.approval.decidedAt,
+      note: `Requested by ${order.approval.requestedBy}`,
+      tone: 'done',
+    });
+  }
   order.history.forEach((e) => {
     let note = '';
+    if (e.type === 'project') note = e.projectName || '';
     if (e.type === 'created' && order.bidReceivedAt) note = `${formatDuration(new Date(e.at) - new Date(order.bidReceivedAt))} after the bid email`;
     if (e.type === 'assigned' && e.at === order.firstAssignedAt && Number.isFinite(order.assignDurationMs)) {
       note = `Time to assign: ${durationLabel(order.assignDurationMs)}`;
@@ -88,7 +101,10 @@ function ScopeTable({ order }) {
               IR
             </th>
             <th scope="col" className="text-right">
-              CPI
+              Bid CPI
+            </th>
+            <th scope="col" className="text-right">
+              Final CPI
             </th>
             <th scope="col" className="text-right">
               Total
@@ -108,19 +124,20 @@ function ScopeTable({ order }) {
                 <td className="text-right">{show(m.n)}</td>
                 <td className="text-right">{show(g.loi, ' min')}</td>
                 <td className="text-right">{show(g.ir, '%')}</td>
+                <td className="text-right text-muted">{Number.isFinite(m.bidCpi) ? formatUsd(m.bidCpi) : '—'}</td>
                 <td className="text-right">{Number.isFinite(m.cpi) ? formatUsd(m.cpi) : '—'}</td>
                 <td className="text-right">{formatUsd(m.total)}</td>
               </tr>
             ))}
             {g.adjustments.map((a, i) => (
               <tr key={`adj-${i}`} className="dx-bid-scope-extra">
-                <td colSpan={6}>{a.label}</td>
+                <td colSpan={7}>{a.label}</td>
                 <td className="text-right">{signedUsd(a.amount)}</td>
               </tr>
             ))}
             {g.notes.map((n, i) => (
               <tr key={`note-${i}`} className="dx-bid-scope-extra">
-                <td colSpan={7}>
+                <td colSpan={8}>
                   {n.label}: {n.value}
                 </td>
               </tr>
@@ -130,11 +147,11 @@ function ScopeTable({ order }) {
         {services.length ? (
           <tbody className="dx-bid-scope-group">
             <tr className="dx-bid-scope-extra font-weight-bold">
-              <td colSpan={7}>Additional services</td>
+              <td colSpan={8}>Additional services</td>
             </tr>
             {services.map((sv) => (
               <tr key={sv.id}>
-                <td colSpan={6}>
+                <td colSpan={7}>
                   {sv.name}
                   {sv.timeline ? <span className="text-muted"> &middot; {sv.timeline}</span> : null}
                 </td>
@@ -144,8 +161,14 @@ function ScopeTable({ order }) {
           </tbody>
         ) : null}
         <tfoot>
+          {Number.isFinite(order.bidTotal) && Math.abs(order.bidTotal - (order.total || 0)) >= 0.005 ? (
+            <tr className="dx-bid-scope-extra">
+              <td colSpan={7}>Bid value (at the bid CPIs)</td>
+              <td className="text-right">{formatUsd(order.bidTotal)}</td>
+            </tr>
+          ) : null}
           <tr className="dx-total-row">
-            <td colSpan={6}>Order value</td>
+            <td colSpan={7}>Order value (at the final CPIs)</td>
             <td className="text-right">{formatUsd(order.total || 0)}</td>
           </tr>
         </tfoot>
@@ -225,8 +248,23 @@ export default function OrderDetailsModal({ orderKey, version = 0, now, onClose,
             {current.contactName ? <div className="dx-bid-subnote">{current.contactName}</div> : null}
           </Detail>
           <Detail label="Order Type">
-            <span className="badge badge-dark">{orderTypeLabel(current.orderType)}</span>
+            <span className="badge badge-dark dx-bid-type-badge">{current.typeLabel}</span>
           </Detail>
+          <Detail label="Order Value / GM">
+            {formatUsd(current.total || 0)}
+            {Number.isFinite(current.gmPercent) ? (
+              <span className="text-muted">
+                {' '}
+                &middot; GM {current.gmPercent}%{Number.isFinite(current.gmAmount) ? ` (${formatUsd(current.gmAmount)})` : ''}
+              </span>
+            ) : null}
+            {current.approval ? (
+              <div className="dx-bid-subnote">
+                Below the {formatUsd(MIN_ORDER_VALUE_USD)} minimum, approved by {current.approval.approver} ({formatDateTime(current.approval.decidedAt)})
+              </div>
+            ) : null}
+          </Detail>
+          <Detail label="Device Compatibility">{current.targeting.device || '—'}</Detail>
           <Detail label="Raised By">
             {current.raisedBy || '—'}
             {current.bidOwner && current.bidOwner !== current.raisedBy ? <div className="dx-bid-subnote">Bid owner: {current.bidOwner}</div> : null}
@@ -236,6 +274,23 @@ export default function OrderDetailsModal({ orderKey, version = 0, now, onClose,
           </Detail>
           <Detail label="Status">
             <OrderStatusBadge status={current.status} /> <AssignTime order={current} now={now} />
+          </Detail>
+          <Detail label="Project">
+            {current.project || current.pmName ? (
+              <>
+                <ProjectAction order={current} block />
+                {current.project ? (
+                  <div className="dx-bid-subnote">
+                    {current.project.projectName} &middot; created {formatDateTime(current.project.createdAt)}
+                    {current.project.createdBy ? ` by ${current.project.createdBy}` : ''}
+                  </div>
+                ) : (
+                  <div className="dx-bid-subnote">Opens Create Survey prefilled from this order; every field stays editable.</div>
+                )}
+              </>
+            ) : (
+              <span className="text-muted">Assign a PM to create the project.</span>
+            )}
           </Detail>
           <div className="col-12 dx-ord-detail">
             <div className="dx-ord-detail-label">

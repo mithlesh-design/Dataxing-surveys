@@ -2,6 +2,7 @@ import Select from 'react-select';
 import { COUNTRIES, countryName } from '../../data/constants';
 import { selectPortalProps, selectStyles } from '../../components/ui/FormBits';
 import { formatUsd } from '../format';
+import AutoTextarea from './AutoTextarea';
 import { SPEC_ROWS, customRowType, hasPricingRows, lineTotal, newMarket, quotedServices, sampleTotal, subtotal, suggestedCpiFor } from '../specs';
 
 const MARKET_OPTIONS = COUNTRIES.map((c) => ({ value: c.code, label: `${c.name} (${c.code})` }));
@@ -189,6 +190,22 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, o
   const customCell = (col, row) => {
     const cfg = CUSTOM_FIELDS[row.type];
     const message = err(col, `row:${row.id}`);
+    const label = `${row.label || customRowType(row.type).name} for ${col.label || 'target group'}`;
+    // Text rows take any amount of text and grow as it is typed.
+    if (cfg.type === 'text') {
+      return (
+        <>
+          <AutoTextarea
+            className={`form-control form-control-sm dx-bid-text-cell ${message ? 'is-invalid' : ''}`}
+            placeholder={cfg.placeholder}
+            value={col.custom?.[row.id] ?? ''}
+            onChange={(e) => setCustom(col, row.id, e.target.value)}
+            aria-label={label}
+          />
+          <CellError message={message} />
+        </>
+      );
+    }
     return (
       <>
         <div className="input-group input-group-sm">
@@ -203,12 +220,11 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, o
             min={cfg.min}
             max={cfg.max}
             step={cfg.step}
-            maxLength={cfg.type === 'text' ? 120 : undefined}
             className={`form-control ${message ? 'is-invalid' : ''}`}
             placeholder={cfg.placeholder}
             value={col.custom?.[row.id] ?? ''}
             onChange={(e) => setCustom(col, row.id, e.target.value)}
-            aria-label={`${row.label || customRowType(row.type).name} for ${col.label || 'target group'}`}
+            aria-label={label}
           />
           {cfg.suffix ? (
             <div className="input-group-append">
@@ -242,7 +258,6 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, o
             <input
               className={`form-control form-control-sm dx-bid-custom-label ${labelError ? 'is-invalid' : ''}`}
               value={row.label}
-              maxLength={40}
               onChange={(e) => setRow(row.id, { label: e.target.value })}
               aria-label={`Name of the ${t.name} row`}
             />
@@ -279,7 +294,6 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, o
                   <input
                     className={`form-control form-control-sm ${err(col, 'label') ? 'is-invalid' : ''}`}
                     value={col.label}
-                    maxLength={40}
                     onChange={(e) => setColumn(col.id, { label: e.target.value })}
                     aria-label={`Name of target group ${i + 1}`}
                   />

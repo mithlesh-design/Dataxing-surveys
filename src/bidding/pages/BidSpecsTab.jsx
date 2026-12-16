@@ -6,7 +6,7 @@ import AddRowMenu from '../components/AddRowMenu';
 import SpecsMatrix from '../components/SpecsMatrix';
 import RateCardModal from '../components/RateCardModal';
 import ServicesEditor from '../components/ServicesEditor';
-import { MAX_CUSTOM_ROWS, MAX_FIELDWORK_LENGTH, MAX_TARGET_GROUPS, SEGMENTS } from '../constants';
+import { DEVICE_OPTIONS, MAX_CUSTOM_ROWS, MAX_TARGET_GROUPS, SEGMENTS } from '../constants';
 import { rateCardById } from '../rateCards';
 import { newCustomRow, newTargetGroup, validateSpecs } from '../specs';
 
@@ -17,8 +17,8 @@ const hasValues = (col) =>
 
 const errorCount = (errors) => Object.values(errors).reduce((sum, e) => sum + Object.keys(e).length, 0);
 
-// Tab 2: segment, the assigned rate card (view only), fieldwork days, the feasibility / pricing matrix and
-// optional additional services.
+// Tab 2: segment, the assigned rate card (view only), fieldwork days, device compatibility, the feasibility /
+// pricing matrix and optional additional services.
 export default function BidSpecsTab() {
   const { basePath, specsDraft: specs, setSpecsDraft, specsDirty, saveSpecs, savingSpecs, discardSpecs, copyQuoteToEmail } = useOutletContext();
   const navigate = useNavigate();
@@ -167,11 +167,28 @@ export default function BidSpecsTab() {
                   id="spec-fw-days"
                   className="form-control form-control-sm dx-bid-fw-input"
                   placeholder="e.g. 5–7"
-                  maxLength={MAX_FIELDWORK_LENGTH}
                   value={specs.fieldworkDays}
                   onChange={(e) => set({ fieldworkDays: e.target.value })}
                   disabled={savingSpecs}
                 />
+              </div>
+              <div>
+                <label htmlFor="spec-device" className="dx-mini-label d-block mb-0">
+                  Device Compatibility
+                </label>
+                <select
+                  id="spec-device"
+                  className="form-control form-control-sm dx-bid-device-select"
+                  value={specs.device}
+                  onChange={(e) => set({ device: e.target.value })}
+                  disabled={savingSpecs}
+                >
+                  {DEVICE_OPTIONS.map((d) => (
+                    <option key={d.value} value={d.value}>
+                      {d.label}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
             <button
@@ -186,7 +203,7 @@ export default function BidSpecsTab() {
           </div>
           <small className="text-muted d-block mt-2">
             CPI is suggested from the assigned rate card ({card.name}) using the segment, LOI and IR; type over a CPI to override it.
-            FW Days is shown in the quote's FW Days column and notes.
+            FW Days is shown in the quote's FW Days column and notes; Device Compatibility sets the device line of the quote notes.
           </small>
         </div>
       </div>

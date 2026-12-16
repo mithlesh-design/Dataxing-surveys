@@ -4,7 +4,7 @@ import PageTitle from '../../components/ui/PageTitle';
 import Icon from '../../components/Icons';
 import { ButtonTabs } from '../../components/ui/Tabs';
 import SurveyTableCard from '../../components/surveys/SurveyTableCard';
-import { formatDateTime } from '../../utils/format';
+import { formatDate, formatDateTime, formatTime12 } from '../../utils/format';
 import { SegmentTag } from '../../bidding/components/BidBits';
 import useNow from '../../bidding/hooks/useNow';
 import { PM_INBOX } from '../../bidding/constants';
@@ -15,33 +15,46 @@ import OrderFilters from '../components/OrderFilters';
 import OrderStats from '../components/OrderStats';
 import OrderDetailsModal from '../components/OrderDetailsModal';
 import OrderNotesModal from '../components/OrderNotesModal';
-import { AssignTime, OrderStatusBadge, PmAssignSelect, orderTypeLabel } from '../components/OrderBits';
+import { AssignTime, OrderStatusBadge, PmAssignSelect, ProjectAction } from '../components/OrderBits';
 import useOrderList from '../hooks/useOrderList';
 import { ORDERS_PATH, orderPath } from '../paths';
 
 const minutes = (ms) => (Number.isFinite(ms) ? String(Math.round(ms / 60000)) : '');
+const money = (v) => (Number.isFinite(v) ? v.toFixed(2) : '');
 
 const EXPORT_COLUMNS = [
   { label: 'Order ID', value: (o) => o.projectId },
   { label: 'Bid ID', value: (o) => o.bidCode },
   { label: 'Order Generated', value: (o) => formatDateTime(o.receivedAt) },
   { label: 'Client', value: (o) => o.client },
-  { label: 'Client Email Subject', value: (o) => o.subject },
-  { label: 'Client Contact', value: (o) => o.contactName },
-  { label: 'Client Email ID', value: (o) => o.contactEmail },
   { label: 'Segment', value: (o) => o.segment },
-  { label: 'Order Type', value: (o) => orderTypeLabel(o.orderType) },
+  { label: 'Market', value: (o) => o.marketSummary.map((m) => m.code).join(', ') },
+  { label: 'N', value: (o) => o.marketSummary.map((m) => `${m.code} ${m.n}`).join(', ') },
+  { label: 'Final CPI (USD)', value: (o) => o.marketSummary.map((m) => `${m.code} ${m.cpi}`).join(', ') },
+  { label: 'Targeting', value: (o) => o.targeting.groups.join('; ') },
+  { label: 'LOI', value: (o) => o.targeting.loi },
+  { label: 'IR', value: (o) => o.targeting.ir },
+  { label: 'Device Compatibility', value: (o) => o.targeting.device },
+  { label: 'Order Type', value: (o) => o.typeLabel },
+  { label: 'Order Value (USD)', value: (o) => money(o.total) },
+  { label: 'Bid Value (USD)', value: (o) => money(o.bidTotal) },
+  { label: 'GM (%)', value: (o) => (Number.isFinite(o.gmPercent) ? String(o.gmPercent) : '') },
+  { label: 'GM (USD)', value: (o) => money(o.gmAmount) },
   { label: 'Assigned To', value: (o) => o.pmName || 'Unassigned' },
   { label: 'Status', value: (o) => o.status },
   { label: 'First Assigned', value: (o) => formatDateTime(o.firstAssignedAt) },
   { label: 'Time to Assign (min)', value: (o) => minutes(o.assignDurationMs) },
   { label: 'Current Assignment Since', value: (o) => formatDateTime(o.assignedAt) },
+  { label: 'Project', value: (o) => (o.project ? `${o.project.projectId} ${o.project.projectName}` : '') },
   { label: 'Raised By', value: (o) => o.raisedBy },
-  { label: 'Order Value (USD)', value: (o) => (o.total || 0).toFixed(2) },
+  { label: 'Client Email Subject', value: (o) => o.subject },
+  { label: 'Client Email ID', value: (o) => o.contactEmail },
   { label: 'PM Notes', value: (o) => o.notes },
 ];
 
 // Orders: every order raised from Bidding, waiting for (or assigned to) a PM, with the time each took to assign.
+// The list shows what a TL needs to allocate an order (client, market, CPI, targeting); the bid email details
+// (subject, client email) are in the order details. Assigned orders can create their survey project.
 export default function OrderListPage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -100,9 +113,13 @@ export default function OrderListPage() {
           <thead>
             <tr>
               <th scope="col">Order ID</th>
-              <th scope="col">Client Email Subject</th>
-              <th scope="col">Client Email ID</th>
-              <th scope="col" style={{ minWidth: 140 }}>
+              <th scope="col">Client</th>
+              <th scope="col">Market</th>
+              <th scope="col" className="text-right">
+                CPI
+              </th>
+              <th scope="col">Targeting</th>
+              <th scope="col" style={{ minWidth: 130 }}>
                 Assigned To
               </th>
               <th scope="col">Time</th>
@@ -130,37 +147,56 @@ export default function OrderListPage() {
                       o.bidCode
                     )}
                   </div>
-                  <div className="dx-bid-subnote">Type {orderTypeLabel(o.orderType)}</div>
+                  <div className="dx-bid-subnote dx-ord-type" title={o.typeLabel}>
+                    Order type: <strong>{o.typeLabel}</strong>
+                  </div>
                 </td>
-                <td className="dx-bid-client-cell">
+                <td className="dx-ord-client-cell">
                   <div className="dx-bid-client">
                     {o.client}
                     {o.segment ? <SegmentTag segment={o.segment} /> : null}
                   </div>
-                  <div className="dx-bid-subject" title={o.subject}>
-                    {o.subject || '—'}
-                  </div>
                   {o.total > 0 ? <div className="dx-bid-subnote">Order value {formatUsd(o.total)}</div> : null}
                 </td>
-                <td className="dx-ord-email-cell">
-                  {o.contactEmail ? (
-                    <a href={`mailto:${o.contactEmail}`} title={`Email ${o.contactName || o.contactEmail}`}>
-                      {o.contactEmail}
-                    </a>
-                  ) : (
-                    '—'
-                  )}
-                  {o.contactName ? <div className="dx-bid-subnote">{o.contactName}</div> : null}
+                <td className="dx-ord-market-cell">
+                  {o.marketSummary.length
+                    ? o.marketSummary.map((m) => (
+                        <div key={m.code} className="dx-ord-line" title={m.name}>
+                          <strong>{m.code}</strong> <span className="text-muted">N={m.n.toLocaleString('en-US')}</span>
+                        </div>
+                      ))
+                    : '—'}
+                </td>
+                <td className="text-right dx-ord-cpi-cell">
+                  {o.marketSummary.length
+                    ? o.marketSummary.map((m) => (
+                        <div key={m.code} className="dx-ord-line" title={`Final CPI in ${m.name}`}>
+                          {m.cpi || '—'}
+                        </div>
+                      ))
+                    : '—'}
+                </td>
+                <td className="dx-ord-target-cell">
+                  <div className="dx-ord-target" title={o.targeting.groups.join('\n')}>
+                    {o.targeting.groups.length ? o.targeting.groups.join(' · ') : '—'}
+                  </div>
+                  <div className="dx-bid-subnote">{[o.targeting.loi && `LOI ${o.targeting.loi}`, o.targeting.ir && `IR ${o.targeting.ir}`].filter(Boolean).join(' · ')}</div>
+                  {o.targeting.device ? <div className="dx-bid-subnote">{o.targeting.device}</div> : null}
                 </td>
                 <td>
                   <PmAssignSelect order={o} onChanged={list.reload} />
                 </td>
-                <td className="text-nowrap">
-                  <div title="Order generated">{formatDateTime(o.receivedAt)}</div>
+                <td className="dx-ord-time-cell">
+                  <div title={`Order generated ${formatDateTime(o.receivedAt)}`}>
+                    {formatDate(o.receivedAt)} <span className="text-nowrap">{formatTime12(o.receivedAt)}</span>
+                  </div>
                   <AssignTime order={o} now={now} />
                 </td>
-                <td className="text-center">
+                <td className="text-center dx-ord-status-cell">
                   <OrderStatusBadge status={o.status} />
+                  <div className="mt-1">
+                    <ProjectAction order={o} />
+                  </div>
                 </td>
                 <td className="dx-ord-notes-cell">
                   <div className="d-flex align-items-start">

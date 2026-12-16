@@ -7,6 +7,7 @@
 import DOMPurify from 'dompurify';
 import { countryName } from '../data/constants';
 import { formatDateTime } from '../utils/format';
+import { deviceOption } from './constants';
 import { formatUsd } from './format';
 import { quotedServices, scopeRows, signedUsd } from './specs';
 
@@ -133,6 +134,7 @@ export const quoteModel = (specs) => {
     columns,
     fwDays,
     fieldwork: fieldworkLabel(specs.fieldworkDays, 'days'),
+    deviceLine: deviceOption(specs.device).quote,
     lines,
     notes,
     sampleTotal: sample,
@@ -202,7 +204,7 @@ const servicesTable = (q) => {
 const notesBlock = (q) =>
   para(
     [
-      '**Survey to be device agnostic**',
+      `**${escapeHtml(q.deviceLine)}**`,
       'In case there is any change in IR or LOI, we would need to revise the cost accordingly.',
       `Survey would be administered in English/native language.${q.fieldwork ? ` Also, we would need around ${escapeHtml(q.fieldwork)} in field.` : ''}`,
       'Please feel free to get back to us in case of any concern, happy to assist.',

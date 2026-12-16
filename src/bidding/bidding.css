@@ -625,3 +625,106 @@
 .dx-bid-services tfoot td {
   font-weight: 700;
 }
+
+/* ---------- free text without a limit ---------- */
+/* Grows with its text (AutoTextarea sets the height); resizing by hand is still possible. */
+.dx-autotextarea {
+  overflow: hidden;
+  resize: vertical;
+}
+/* Text rows of the specs matrix: start at the height of the other small inputs. */
+.dx-bid-text-cell {
+  min-width: 140px;
+  min-height: calc(1.5em + 0.5rem + 2px);
+  line-height: 1.5;
+}
+
+/* CC with the locked sales@ chip at normal input size (Create Bid). */
+.dx-cc-box-lg {
+  min-height: calc(1.5em + 0.75rem + 2px);
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+/* Device Compatibility on the Specs tab */
+.dx-bid-device-select {
+  min-width: 170px;
+}
+
+/* ---------- Raise Order ---------- */
+.dx-bid-final-cpi td,
+.dx-bid-final-cpi th {
+  vertical-align: middle;
+}
+.dx-bid-final-cpi td:last-child {
+  width: 150px;
+}
+.dx-bid-final-cpi .dx-bid-market-head th {
+  font-size: 12px;
+}
+.dx-bid-gm-input {
+  max-width: 160px;
+}
+.dx-bid-order-value {
+  margin: 0 0 1rem;
+  padding: 10px 12px;
+  border: 1px solid var(--dx-border, #dee2e6);
+  border-radius: 4px;
+  background: #f8f9fa;
+  font-size: 13px;
+}
+.dx-bid-order-value > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.dx-bid-order-value dt {
+  font-weight: 400;
+  color: var(--dx-muted, #6c757d);
+}
+.dx-bid-order-value dd {
+  margin: 0;
+  text-align: right;
+}
+.dx-bid-order-value-main {
+  margin-bottom: 4px;
+  font-size: 15px;
+}
+.dx-bid-order-value-main dt {
+  color: inherit;
+  font-weight: 700;
+}
+.dx-bid-order-value-main dd {
+  font-weight: 700;
+}
+.dx-bid-order-value-diff {
+  color: var(--dx-muted, #6c757d);
+}
+.dx-bid-approval-reason {
+  white-space: pre-line;
+  word-break: break-word;
+}
+.dx-bid-approval-form {
+  margin-top: 4px;
+}
+.dx-bid-approval-form label {
+  font-size: 12px;
+}
+.dx-bid-approval-decide {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+/* Order type badge: "Others: <methodology>" can be long */
+.dx-bid-type-badge {
+  display: inline-block;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.dx-bid-queue .dx-bid-type-badge {
+  max-width: 110px;
+}

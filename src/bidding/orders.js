@@ -1,14 +1,18 @@
-// Order helpers shared by the bidding API and the Orders module: assignment status, the order's timeline
-// and its time to assign (order generated → first PM assignment), which measures the PM team's responsiveness.
-import { ORDER_ASSIGN_TARGET_MINUTES } from './constants';
-import { formatDuration } from './format';
+// Order helpers shared by the bidding API and the Orders module: status, order type, the markets / CPI /
+// targeting summary, the order's timeline and its time to assign (order generated → first PM assignment),
+// which measures the PM team's responsiveness.
+import { countryName } from '../data/constants';
+import { DEVICE_OPTIONS, ORDER_ASSIGN_TARGET_MINUTES, ORDER_TYPE_OTHERS, ORDER_TYPES } from './constants';
+import { formatDuration, formatUsd } from './format';
 
-export const ORDER_STATUS = { UNASSIGNED: 'Unassigned', ASSIGNED: 'Assigned' };
+// Workflow: Unassigned → Assigned (a PM has it) → Project Created (the PM created the survey project from it).
+export const ORDER_STATUS = { UNASSIGNED: 'Unassigned', ASSIGNED: 'Assigned', PROJECT: 'Project Created' };
 export const ORDER_STATUSES = Object.values(ORDER_STATUS);
 
 export const ORDER_STATUS_BADGE = {
   [ORDER_STATUS.UNASSIGNED]: 'badge-warning',
   [ORDER_STATUS.ASSIGNED]: 'badge-success',
+  [ORDER_STATUS.PROJECT]: 'badge-primary',
 };
 
 // Quick filter pills above the Orders table.
@@ -16,9 +20,57 @@ export const ORDER_STAGES = [
   { value: '', label: 'All Orders', status: null },
   { value: 'unassigned', label: 'Unassigned', status: ORDER_STATUS.UNASSIGNED },
   { value: 'assigned', label: 'Assigned', status: ORDER_STATUS.ASSIGNED },
+  { value: 'project', label: 'Project Created', status: ORDER_STATUS.PROJECT },
 ];
 
-export const orderStatus = (order) => (order.pmName ? ORDER_STATUS.ASSIGNED : ORDER_STATUS.UNASSIGNED);
+export const orderStatus = (order) => {
+  if (order.project) return ORDER_STATUS.PROJECT;
+  return order.pmName ? ORDER_STATUS.ASSIGNED : ORDER_STATUS.UNASSIGNED;
+};
+
+// "SO", "QUAL", "Others: CATI + online" ... Orders stored with an unknown code show the code as it is.
+export const orderTypeLabel = (order) => {
+  const type = ORDER_TYPES.find((t) => t.code === order?.orderType);
+  if (!type) return order?.orderType || '—';
+  const details = String(order.methodology || '').trim();
+  return type.code === ORDER_TYPE_OTHERS && details ? `${type.label}: ${details}` : type.label;
+};
+
+export const deviceLabel = (value) => DEVICE_OPTIONS.find((d) => d.value === value)?.label || '';
+
+const range = (values, format) => {
+  const v = [...new Set(values.filter(Number.isFinite))].sort((a, b) => a - b);
+  if (!v.length) return '';
+  return v.length === 1 ? format(v[0]) : `${format(v[0])}–${format(v[v.length - 1])}`;
+};
+
+/**
+ * Markets of an order (from its scope snapshot), for the Orders list: total N and the CPI, a range when the
+ * market's target groups have different CPIs. [{ code, name, n, cpi: '$4.50' | '$3.50–$4.20' | '' }]
+ */
+export const orderMarkets = (order) => {
+  const byCode = new Map();
+  (order.scope || []).forEach((g) =>
+    (g.markets || []).forEach((m) => {
+      const entry = byCode.get(m.code) || { code: m.code, n: 0, cpis: [] };
+      if (Number.isFinite(m.n)) entry.n += m.n;
+      if (Number.isFinite(m.cpi)) entry.cpis.push(m.cpi);
+      byCode.set(m.code, entry);
+    }),
+  );
+  return [...byCode.values()].map((e) => ({ code: e.code, name: countryName(e.code), n: e.n, cpi: range(e.cpis, formatUsd) }));
+};
+
+// Who the order targets: its target groups, their LOI and IR (ranges across groups) and the device compatibility.
+export const orderTargeting = (order) => {
+  const groups = order.scope || [];
+  return {
+    groups: groups.map((g) => String(g.label || '').trim()).filter(Boolean),
+    loi: range(groups.map((g) => g.loi), (v) => `${v} min`),
+    ir: range(groups.map((g) => g.ir), (v) => `${v}%`),
+    device: deviceLabel(order.device),
+  };
+};
 
 export const inOrderStage = (order, stage) => {
   const def = ORDER_STAGES.find((s) => s.value === stage);

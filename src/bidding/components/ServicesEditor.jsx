@@ -121,10 +121,10 @@ export default function ServicesEditor({ specs, onChange, errors, disabled }) {
                 {services.map((s, i) => (
                   <tr key={s.id}>
                     <td className="dx-bid-services-no">{i + 1}</td>
-                    <td>{input(s, 'name', { placeholder: 'e.g. Survey programming (20 mins LOI)', maxLength: 120 })}</td>
+                    <td>{input(s, 'name', { placeholder: 'e.g. Survey programming (20 mins LOI)' })}</td>
                     <td>{input(s, 'cost', { type: 'number', min: 0, step: '0.01', placeholder: 'e.g. 600' })}</td>
-                    <td>{input(s, 'timeline', { placeholder: 'e.g. 2 Days', maxLength: 40 })}</td>
-                    <td>{input(s, 'note', { placeholder: 'Shown as a full-width line under the table', maxLength: 300 })}</td>
+                    <td>{input(s, 'timeline', { placeholder: 'e.g. 2 Days' })}</td>
+                    <td>{input(s, 'note', { placeholder: 'Shown as a full-width line under the table' })}</td>
                     <td className="dx-bid-services-remove">
                       <button
                         type="button"

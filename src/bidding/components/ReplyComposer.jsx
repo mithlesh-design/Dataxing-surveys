@@ -4,11 +4,12 @@ import { Field } from '../../components/ui/FormBits';
 import { ButtonSpinner } from '../../components/ui/States';
 import { useApp } from '../../context/AppContext';
 import { biddingApi } from '../api/biddingApi';
-import { BID_STATUS, BIDS_INBOX, BIDS_INBOX_NAME, DEFAULT_SALES_CC } from '../constants';
-import { emailListError, isSalesCc, outgoingCc, parseEmailList } from '../format';
+import { BID_STATUS, BIDS_INBOX, BIDS_INBOX_NAME } from '../constants';
+import { emailListError, outgoingCc, parseEmailList } from '../format';
 import { buildEmailContent, buildQuoteSubject, htmlToText, placeQuote, quoteHtml, subjectCore } from '../quoteEmail';
 import { COMPOSE_MODES, buildReply, canReplyAll, isReplyDirty } from '../reply';
 import RichTextEditor from './RichTextEditor';
+import SalesCcField from './SalesCcField';
 
 const validate = (reply) => {
   const errors = {};
@@ -47,43 +48,6 @@ function EmailPreview({ reply, subject }) {
         </div>
       </dl>
       <iframe ref={frame} title="Email preview" className="dx-bid-preview-frame" sandbox="allow-same-origin" srcDoc={html} style={{ height }} onLoad={fit} />
-    </div>
-  );
-}
-
-const LockIcon = () => (
-  <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
-    <path d="M18 8h-1V6A5 5 0 0 0 7 6v2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2zm-6 9a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm3.1-9H8.9V6a3.1 3.1 0 0 1 6.2 0v2z" />
-  </svg>
-);
-
-/**
- * CC field: DEFAULT_SALES_CC as a locked chip (left out when it is already in To), then free input for more
- * addresses. `value` holds only the extra addresses.
- */
-function CcField({ to, value, onChange, invalid }) {
-  const salesInTo = parseEmailList(to).some(isSalesCc);
-  return (
-    <div
-      className={`dx-cc-box form-control form-control-sm ${invalid ? 'is-invalid' : ''}`}
-      onClick={(e) => e.currentTarget.querySelector('input')?.focus()}
-      role="presentation"
-    >
-      {salesInTo ? null : (
-        <span className="dx-cc-chip" title={`${DEFAULT_SALES_CC} is copied on every Bidding email and cannot be removed.`}>
-          <LockIcon />
-          {DEFAULT_SALES_CC}
-          <span className="sr-only"> (always copied, cannot be removed)</span>
-        </span>
-      )}
-      <input
-        id="rc-cc"
-        className="dx-cc-input"
-        placeholder="Add more, separate with commas"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        aria-invalid={invalid || undefined}
-      />
     </div>
   );
 }
@@ -248,7 +212,7 @@ export default function ReplyComposer({ bid, reply, setReply, specs, specsDirty,
         </div>
         <div className="col-md-6">
           <Field label="CC" htmlFor="rc-cc" error={err('cc')}>
-            <CcField to={reply.to} value={reply.cc} onChange={(cc) => update({ cc })} invalid={Boolean(err('cc'))} />
+            <SalesCcField id="rc-cc" small to={reply.to} value={reply.cc} onChange={(cc) => update({ cc })} invalid={Boolean(err('cc'))} />
           </Field>
         </div>
       </div>
@@ -256,7 +220,6 @@ export default function ReplyComposer({ bid, reply, setReply, specs, specsDirty,
         <input
           id="rc-subject"
           className={`form-control form-control-sm ${err('subject') ? 'is-invalid' : ''}`}
-          maxLength={200}
           value={reply.subject}
           onChange={(e) => update({ subject: e.target.value })}
         />

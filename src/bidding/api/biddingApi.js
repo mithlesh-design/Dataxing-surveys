@@ -13,8 +13,9 @@ import {
   BID_STATUSES,
   BIDS_INBOX,
   BIDS_INBOX_NAME,
-  MAX_ORDER_NOTES_LENGTH,
-  ORDER_TYPES,
+  MIN_ORDER_VALUE_USD,
+  ORDER_APPROVERS,
+  ORDER_TYPE_OTHERS,
   SEGMENTS,
   UNASSIGNED,
   needsReason,
@@ -26,6 +27,7 @@ import {
   normalizeColumn,
   normalizeRow,
   isBlankService,
+  normalizeDevice,
   normalizeService,
   quotedServices,
   quoteText,
@@ -35,14 +37,16 @@ import {
   specsTotal,
   validateSpecs,
 } from '../specs';
-import { emailListError, formatUsd, isEmail, outgoingCc, parseEmailList, randomBidCode, statusText } from '../format';
+import { emailListError, formatUsd, isEmail, outgoingCc, parseEmailList, randomBidCode, statusText, withSalesCc } from '../format';
 import { buildEmailContent, buildQuoteSubject } from '../quoteEmail';
-import { ORDER_STAGES, inOrderStage, msBetween, orderStatus, orderTracking } from '../orders';
+import { ORDER_STAGES, inOrderStage, msBetween, orderMarkets, orderStatus, orderTargeting, orderTracking, orderTypeLabel } from '../orders';
+import { approvalState, defaultFinalCpis, orderPricing, roundCents, validateOrderForm, withFinalCpis } from '../raiseOrder';
 import { buildBiddingSeed, inboundMessage, inboxSeed } from './seed';
 
 const DB_KEY = 'dx-bidding-db';
-// Version 3: DXQ- Bid IDs, N / CPI per market, custom rows. Older demo data is replaced by a fresh seed.
-const DB_VERSION = 3;
+// Version 4: order types SO / SP/DP / QUAL / Others, Final CPI and GM on orders, device compatibility in the specs.
+// (3: DXQ- Bid IDs, N / CPI per market, custom rows.) Older demo data is replaced by a fresh seed.
+const DB_VERSION = 4;
 // Same switch as surveyApi: localStorage "dx-fail-rate" between 0 and 1 simulates flaky network calls.
 const FAIL_RATE_KEY = 'dx-fail-rate';
 // Emails pulled from the inbox per "Sync Emails" click.
@@ -76,9 +80,20 @@ const nextProjectNumber = (orders) => {
   return max + 1;
 };
 
-const orderSnapshot = (bid) => {
+/**
+ * Scope of an order as it was raised: each market priced at its Final CPI (`cpi`, with the bid CPI kept as
+ * `bidCpi`), the bid's fees / discounts recomputed on that, the additional services, the order value (`total`)
+ * and the device compatibility. Without `finalCpi` the bid CPIs are used.
+ */
+const orderSnapshot = (bid, finalCpi) => {
   const specs = specsFromBid(bid);
-  return { scope: scopeRows(specs), services: quotedServices(specs), total: specsTotal(specs) };
+  const priced = withFinalCpis(specs, finalCpi || defaultFinalCpis(specs));
+  const bidScope = scopeRows(specs);
+  const scope = scopeRows(priced).map((g, gi) => ({
+    ...g,
+    markets: g.markets.map((m, mi) => ({ ...m, bidCpi: bidScope[gi].markets[mi].cpi })),
+  }));
+  return { scope, services: quotedServices(specs), total: roundCents(specsTotal(priced)), device: specs.device };
 };
 
 // Bid email details an order carries to the Orders module.
@@ -105,9 +120,18 @@ const freshDb = () => {
     codeFor: () => uniqueBidCode(taken),
     nextProjectNumber,
   });
+  // Seeded orders give their GM and how far the final CPI moved from the bid CPI (cpiFactor).
   seeded.orders.forEach((o) => {
     const bid = seeded.bids.find((b) => b.id === o.bidId);
-    Object.assign(o, orderSnapshot(bid), orderBidInfo(bid));
+    const specs = specsFromBid(bid);
+    const factor = o.cpiFactor || 1;
+    delete o.cpiFactor;
+    const finalCpi = Object.fromEntries(Object.entries(defaultFinalCpis(specs)).map(([k, v]) => [k, String(roundCents(Number(v) * factor))]));
+    const snapshot = orderSnapshot(bid, finalCpi);
+    Object.assign(o, snapshot, orderBidInfo(bid), {
+      bidTotal: roundCents(specsTotal(specs)),
+      gmAmount: roundCents((snapshot.total * o.gmPercent) / 100),
+    });
   });
   return { version: DB_VERSION, bids: seeded.bids, orders: seeded.orders, inbox: inboxSeed() };
 };
@@ -249,7 +273,12 @@ const orderRow = (state, o) => {
     bidReceivedAt: bid?.receivedAt || null,
     bidExists: Boolean(bid),
     notes: o.notes || '',
+    methodology: o.methodology || '',
+    project: o.project || null,
     status: orderStatus(o),
+    typeLabel: orderTypeLabel(o),
+    marketSummary: orderMarkets(o),
+    targeting: orderTargeting(o),
     ...orderTracking(o),
   });
 };
@@ -273,7 +302,19 @@ const matchesOrderFilters = (o, f = {}) => {
   if (f.status && o.status !== f.status) return false;
   if (f.search && f.search.trim()) {
     const q = squash(f.search);
-    if (![o.projectId, o.bidCode, o.client, o.subject, o.contactName, o.contactEmail].some((v) => squash(v).includes(q))) return false;
+    const fields = [
+      o.projectId,
+      o.bidCode,
+      o.client,
+      o.subject,
+      o.contactName,
+      o.contactEmail,
+      o.methodology,
+      o.project?.projectName,
+      ...o.marketSummary.flatMap((m) => [m.code, m.name]),
+      ...o.targeting.groups,
+    ];
+    if (!fields.some((v) => squash(v).includes(q))) return false;
   }
   return true;
 };
@@ -356,7 +397,7 @@ export const biddingApi = {
 
   get: (id) => request((state) => clone(view(state, findBid(state, id))), { min: 250, max: 550 }),
 
-  // Logs a bid by hand, as if the email had just arrived at the sales inbox.
+  // Logs a bid by hand, as if the email had just arrived at the sales inbox. The DataXing Sales DL is always in CC.
   create: (payload, who) =>
     mutate((state) => {
       requireText(payload.client, 'Client is required.', 'client');
@@ -383,7 +424,7 @@ export const biddingApi = {
             direction: 'in',
             from: { name, email: payload.contactEmail.trim() },
             to: [BIDS_INBOX],
-            cc: parseEmailList(payload.cc),
+            cc: withSalesCc(parseEmailList(payload.cc), [payload.contactEmail.trim()]),
             at,
             subject: payload.subject.trim(),
             body: payload.body.trim(),
@@ -473,6 +514,7 @@ export const biddingApi = {
         rows,
         columns: (Array.isArray(specs.columns) ? specs.columns : []).map((c) => normalizeColumn(c, rows)),
         fieldworkDays: String(specs.fieldworkDays ?? '').trim(),
+        device: normalizeDevice(specs.device),
         services: (Array.isArray(specs.services) ? specs.services : []).map(normalizeService).filter((sv) => !isBlankService(sv)),
       };
       const shapeError = specsShapeError(next);
@@ -486,6 +528,7 @@ export const biddingApi = {
         rows: next.rows,
         columns: next.columns,
         fieldworkDays: next.fieldworkDays,
+        device: next.device,
         services: next.services,
       };
       const groups = next.columns.length;
@@ -570,9 +613,6 @@ export const biddingApi = {
     mutate((state) => {
       const order = findOrder(state, orderId);
       const text = String(notes || '').trim();
-      if (text.length > MAX_ORDER_NOTES_LENGTH) {
-        throw new ApiError(`PM notes can be at most ${MAX_ORDER_NOTES_LENGTH} characters.`, { field: 'notes' });
-      }
       if (text !== (order.notes || '')) {
         startTracking(order);
         order.notes = text;
@@ -583,20 +623,91 @@ export const biddingApi = {
       return orderRow(state, order);
     }),
 
-  // Hands the bid over to the PM team: creates a DXD project ID and marks the bid Ordered.
+  // Orders below MIN_ORDER_VALUE_USD need approval before they can be raised. The request is made for the order
+  // value at the Final CPIs entered so far; an approval covers orders of that value or more. A backend should only
+  // let the named approver decide (the demo has a single user, who can act as the approver).
+  requestOrderApproval: (id, { amount, approver, reason }, who) =>
+    mutate((state) => {
+      const bid = findBid(state, id);
+      const value = roundCents(Number(amount));
+      if (!Number.isFinite(value) || value < 0) throw new ApiError('Enter the order value to approve.', { field: 'amount' });
+      if (value >= MIN_ORDER_VALUE_USD) throw new ApiError(`Orders of ${formatUsd(MIN_ORDER_VALUE_USD)} or more do not need approval.`);
+      if (!ORDER_APPROVERS.includes(approver)) throw new ApiError('Choose who should approve.', { field: 'approver' });
+      requireText(reason, 'Give a reason for raising an order below the minimum.', 'reason');
+      bid.orderApproval = {
+        id: uuid(),
+        status: 'pending',
+        amount: value,
+        approver,
+        reason: String(reason).trim(),
+        requestedBy: who,
+        requestedAt: new Date().toISOString(),
+        decidedAt: null,
+        decisionNote: '',
+      };
+      log(bid, who, 'order', `Approval requested from ${approver} to raise an order of ${formatUsd(value)} (below the ${formatUsd(MIN_ORDER_VALUE_USD)} minimum)`);
+      return view(state, bid);
+    }),
+
+  decideOrderApproval: (id, { approve, note = '' }, who) =>
+    mutate((state) => {
+      const bid = findBid(state, id);
+      const approval = bid.orderApproval;
+      if (!approval || approval.status !== 'pending') throw new ApiError('There is no approval request waiting for a decision.', { status: 409 });
+      approval.status = approve ? 'approved' : 'rejected';
+      approval.decidedAt = new Date().toISOString();
+      approval.decisionNote = String(note || '').trim();
+      approval.recordedBy = who;
+      log(
+        bid,
+        who,
+        'order',
+        `${approval.approver} ${approve ? 'approved' : 'rejected'} raising an order of ${formatUsd(approval.amount)}${approval.decisionNote ? ` (${approval.decisionNote})` : ''}`,
+      );
+      return view(state, bid);
+    }),
+
+  withdrawOrderApproval: (id, who) =>
+    mutate((state) => {
+      const bid = findBid(state, id);
+      if (bid.orderApproval) {
+        log(bid, who, 'order', `Approval request for ${formatUsd(bid.orderApproval.amount)} withdrawn`);
+        bid.orderApproval = null;
+      }
+      return view(state, bid);
+    }),
+
+  // Hands the bid over to the PM team: generates the order's DXD project ID automatically and marks the bid Ordered.
+  // The order is priced at the Final CPI of each market (form: see raiseOrder.js) and records the GM. Below the
+  // minimum order value it needs an approved request first, which the order then keeps.
   // Orders start unassigned; the PM team picks them up from the queue.
-  raiseOrder: (id, { orderType, notes = '' }, who) =>
+  raiseOrder: (id, form = {}, who) =>
     mutate(
       (state) => {
         const bid = findBid(state, id);
-        if (!ORDER_TYPES.some((t) => t.code === orderType)) throw new ApiError('Choose an order type.', { field: 'orderType' });
-        if (String(notes || '').trim().length > MAX_ORDER_NOTES_LENGTH) {
-          throw new ApiError(`Notes for PM can be at most ${MAX_ORDER_NOTES_LENGTH} characters.`, { field: 'notes' });
-        }
         const specs = specsFromBid(bid);
         if (!specs.columns.length || Object.keys(validateSpecs(specs, { complete: true })).length) {
           throw new ApiError('Complete LOI, IR, markets, and N and CPI for each market on the Specs tab first.', { status: 422 });
         }
+        const errors = validateOrderForm(specs, form);
+        ['orderType', 'methodology', 'gm'].forEach((field) => {
+          if (errors[field]) throw new ApiError(errors[field], { field });
+        });
+        if (Object.keys(errors).length) throw new ApiError('Enter a final CPI above 0 for every market.', { field: 'finalCpi' });
+
+        const finalCpi = Object.fromEntries(Object.keys(defaultFinalCpis(specs)).map((k) => [k, String(Number(form.finalCpi[k]))]));
+        const pricing = orderPricing(specs, { finalCpi, gm: form.gm });
+        const approval = bid.orderApproval || null;
+        const check = approvalState(approval, pricing.value);
+        const min = formatUsd(MIN_ORDER_VALUE_USD);
+        const blocked = {
+          none: `Orders below ${min} need approval. Request approval for ${formatUsd(pricing.value)} first.`,
+          pending: `The approval request is still waiting for ${approval?.approver}.`,
+          rejected: `${approval?.approver} rejected the approval request. Request approval again or change the final CPIs.`,
+          outdated: `The approval covers orders of ${formatUsd(approval?.amount)} or more; this order is ${formatUsd(pricing.value)}. Request approval again.`,
+        }[check];
+        if (blocked) throw new ApiError(blocked, { status: 422, field: 'approval' });
+
         const now = new Date().toISOString();
         const number = nextProjectNumber(state.orders);
         const order = {
@@ -607,24 +718,51 @@ export const biddingApi = {
           bidCode: bid.code,
           client: bid.client,
           ...orderBidInfo(bid),
-          orderType,
+          orderType: form.orderType,
+          methodology: form.orderType === ORDER_TYPE_OTHERS ? String(form.methodology).trim() : '',
+          gmPercent: pricing.gmPercent,
+          gmAmount: pricing.gmAmount,
+          bidTotal: pricing.bidValue,
+          approval: check === 'approved' ? clone(approval) : null,
           pmName: '',
-          notes: String(notes || '').trim(),
+          notes: String(form.notes || '').trim(),
           receivedAt: now,
           assignedAt: null,
           firstAssignedAt: null,
           assignDurationMs: null,
           raisedBy: who,
+          project: null,
           history: [{ id: uuid(), type: 'created', at: now, who }],
-          ...orderSnapshot(bid),
+          ...orderSnapshot(bid, finalCpi),
         };
         state.orders.push(order);
-        log(bid, who, 'order', `Order ${order.projectId} raised (type ${orderType}) and sent to the PM queue`);
+        // A request belongs to the order it was made for: the next order starts without one.
+        bid.orderApproval = null;
+        log(
+          bid,
+          who,
+          'order',
+          `Order ${order.projectId} raised (${orderTypeLabel(order)}, ${formatUsd(order.total)}, GM ${order.gmPercent}%) and sent to the PM queue`,
+        );
         setBidStatus(bid, BID_STATUS.ORDERED, '', who);
-        return { bid: view(state, bid), order };
+        return { bid: view(state, bid), order: orderRow(state, order) };
       },
       { min: 600, max: 1000 },
     ),
+
+  // Records the survey project the PM created from the order (Surveys > Create Survey, prefilled from the order).
+  linkOrderProject: (orderId, { surveyId, projectId, projectName } = {}, who) =>
+    mutate((state) => {
+      const order = findOrder(state, orderId);
+      requireText(surveyId, 'The survey is missing.');
+      startTracking(order);
+      const now = new Date().toISOString();
+      order.project = { surveyId, projectId, projectName, createdAt: now, createdBy: who };
+      order.history.push({ id: uuid(), type: 'project', at: now, who, projectId, projectName });
+      const bid = state.bids.find((b) => b.id === order.bidId);
+      if (bid) log(bid, who, 'order', `Project ${projectId} (${projectName}) created from order ${order.projectId}`);
+      return orderRow(state, order);
+    }),
 
   // Assigns (or unassigns, with an empty pmName) an order. Every change is added to the order's history;
   // the first assignment also records how long after the order was generated it happened (time to assign).

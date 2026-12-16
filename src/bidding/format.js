@@ -51,13 +51,13 @@ export const parseEmailList = (value) =>
 export const isSalesCc = (email) => String(email || '').trim().toLowerCase() === DEFAULT_SALES_CC.toLowerCase();
 
 /**
- * CC of an outgoing Bidding email: DEFAULT_SALES_CC plus the extra addresses, each once (case-insensitive),
- * leaving out any address that is already in To.
+ * DEFAULT_SALES_CC (the DataXing Sales DL) plus the `extra` addresses, each once (case-insensitive), leaving out
+ * any address in `exclude`. The sales DL is copied on every bid: logged bids and every email sent from Bidding.
  */
-export const outgoingCc = (to, cc) => {
-  const seen = new Set(parseEmailList(to).map((e) => e.toLowerCase()));
+export const withSalesCc = (extra = [], exclude = []) => {
+  const seen = new Set(exclude.map((e) => e.toLowerCase()));
   const out = [];
-  [DEFAULT_SALES_CC, ...parseEmailList(cc)].forEach((e) => {
+  [DEFAULT_SALES_CC, ...extra].forEach((e) => {
     const key = e.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
@@ -65,6 +65,9 @@ export const outgoingCc = (to, cc) => {
   });
   return out;
 };
+
+// CC of an outgoing Bidding email: the sales DL plus the extra addresses, leaving out any address already in To.
+export const outgoingCc = (to, cc) => withSalesCc(parseEmailList(cc), parseEmailList(to));
 
 export const emailListError = (value, { required = false } = {}) => {
   const list = parseEmailList(value);

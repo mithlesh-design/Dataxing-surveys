@@ -14,19 +14,76 @@
 }
 
 /* ---------- list ---------- */
-/* seven columns: keep them narrow enough to fit a laptop screen without side-scrolling */
-.dx-ord-table .dx-bid-client-cell {
-  min-width: 180px;
-  max-width: 215px;
+/* Columns a TL allocates by (client, market, CPI, targeting); narrow enough to fit a laptop screen */
+.dx-ord-client-cell {
+  min-width: 125px;
+  max-width: 180px;
 }
-.dx-ord-email-cell {
-  min-width: 150px;
-  max-width: 190px;
-  overflow-wrap: anywhere;
+.dx-ord-market-cell {
+  min-width: 78px;
+  white-space: nowrap;
+}
+.dx-ord-cpi-cell {
+  min-width: 64px;
+  white-space: nowrap;
+}
+/* one line per market in the Market and CPI columns, so they line up */
+.dx-ord-line {
+  line-height: 1.6;
+}
+.dx-ord-line .text-muted {
+  font-size: 12px;
+}
+.dx-ord-target-cell {
+  min-width: 130px;
+  max-width: 200px;
+}
+/* generated date over its time, then the waiting / assigned-in indicator */
+.dx-ord-time-cell {
+  width: 96px;
+  min-width: 96px;
+}
+.dx-ord-time-cell .dx-ord-time {
+  white-space: normal;
+}
+.dx-ord-target {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+.dx-ord-type {
+  max-width: 104px;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+.dx-ord-status-cell {
+  min-width: 96px;
+}
+.dx-ord-project-btn {
+  padding: 1px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.dx-ord-project-link {
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dx-ord-project-link .dx-icon,
+.dx-ord-project-link svg {
+  vertical-align: -2px;
 }
 .dx-ord-notes-cell {
-  min-width: 120px;
-  max-width: 200px;
+  min-width: 100px;
+  max-width: 190px;
 }
 .dx-ord-notes {
   display: -webkit-box;
@@ -110,6 +167,15 @@
 }
 .dx-ord-notes-full {
   white-space: pre-line;
+}
+.dx-ord-details .dx-bid-type-badge {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+.dx-ord-notes-input {
+  max-height: 60vh;
+  overflow-y: auto;
 }
 
 .dx-ord-timeline {

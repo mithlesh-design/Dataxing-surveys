@@ -11,12 +11,13 @@
 //     custom: { [rowId]: value },             // values of the custom rows
 //   }],
 //   fieldworkDays,                            // optional free text such as "5–7", shown as FW Days in the quote
+//   device,                                   // device compatibility (DEVICE_OPTIONS), shown in the quote notes
 //   services: [{ id, name, cost, timeline, note }], // optional additional services (programming, hosting...)
 // }
 import { uuid } from '../utils/ids';
 import { COUNTRIES, countryName } from '../data/constants';
 import { DEFAULT_RATE_CARD, suggestCpi } from './rateCards';
-import { MAX_CUSTOM_ROWS, MAX_FIELDWORK_LENGTH, MAX_SERVICES, MAX_TARGET_GROUPS, SEGMENTS } from './constants';
+import { DEFAULT_DEVICE, DEVICE_OPTIONS, MAX_CUSTOM_ROWS, MAX_SERVICES, MAX_TARGET_GROUPS, SEGMENTS } from './constants';
 import { formatUsd } from './format';
 
 // Built-in rows. LOI and IR belong to the target group; N and CPI to each of its markets.
@@ -66,6 +67,7 @@ export const emptySpecs = () => ({
   rows: [],
   columns: [newTargetGroup(1)],
   fieldworkDays: '',
+  device: DEFAULT_DEVICE,
   services: [],
 });
 
@@ -93,11 +95,13 @@ export const normalizeColumn = (c, rows = []) => ({
 
 export const normalizeService = (s) => ({ id: str(s.id), name: str(s.name), cost: str(s.cost), timeline: str(s.timeline), note: str(s.note) });
 
+export const normalizeDevice = (value) => (DEVICE_OPTIONS.some((d) => d.value === value) ? value : DEFAULT_DEVICE);
+
 // A service row nothing was typed into; it is dropped when the specs are saved.
 export const isBlankService = (s) => ![s.name, s.cost, s.timeline, s.note].some((v) => str(v).trim());
 
 // Editable specs for a bid (the bid's segment is edited together with its specs).
-// Bids saved before fieldwork days and services existed get empty values.
+// Bids saved before fieldwork days, device compatibility and services existed get the defaults.
 export const specsFromBid = (bid) => {
   const rows = (bid.specs?.rows || []).map(normalizeRow);
   return {
@@ -107,6 +111,7 @@ export const specsFromBid = (bid) => {
     rows,
     columns: (bid.specs?.columns || []).map((c) => normalizeColumn(c, rows)),
     fieldworkDays: str(bid.specs?.fieldworkDays),
+    device: normalizeDevice(bid.specs?.device),
     services: (bid.specs?.services || []).map(normalizeService),
   };
 };
@@ -250,7 +255,7 @@ export const specsShapeError = (specs) => {
   if (specs.columns.length > MAX_TARGET_GROUPS) return `Up to ${MAX_TARGET_GROUPS} target groups are allowed.`;
   if (specs.rows.length > MAX_CUSTOM_ROWS) return `Up to ${MAX_CUSTOM_ROWS} extra rows are allowed.`;
   if ((specs.services || []).length > MAX_SERVICES) return `Up to ${MAX_SERVICES} additional services are allowed.`;
-  if (str(specs.fieldworkDays).length > MAX_FIELDWORK_LENGTH) return `Fieldwork days can be up to ${MAX_FIELDWORK_LENGTH} characters.`;
+  if (!DEVICE_OPTIONS.some((d) => d.value === specs.device)) return 'Choose the device compatibility.';
   for (const c of specs.columns) {
     const codes = c.markets.map((m) => m.code);
     if (codes.some((code) => !COUNTRY_CODES.has(code))) return 'Unknown market.';

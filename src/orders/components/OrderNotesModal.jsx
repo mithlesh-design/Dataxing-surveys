@@ -3,7 +3,7 @@ import Modal from '../../components/ui/Modal';
 import { ButtonSpinner } from '../../components/ui/States';
 import { useApp } from '../../context/AppContext';
 import { biddingApi } from '../../bidding/api/biddingApi';
-import { MAX_ORDER_NOTES_LENGTH } from '../../bidding/constants';
+import AutoTextarea from '../../bidding/components/AutoTextarea';
 
 // Edit the PM notes of an order (they start as the "Notes for PM" entered when the order was raised).
 export default function OrderNotesModal({ order, onClose, onSaved }) {
@@ -67,21 +67,17 @@ export default function OrderNotesModal({ order, onClose, onSaved }) {
           <label htmlFor="order-pm-notes" className="sr-only">
             PM notes
           </label>
-          <textarea
+          <AutoTextarea
             id="order-pm-notes"
             ref={inputRef}
-            className={`form-control ${error ? 'is-invalid' : ''}`}
+            className={`form-control dx-ord-notes-input ${error ? 'is-invalid' : ''}`}
             rows={5}
-            maxLength={MAX_ORDER_NOTES_LENGTH}
             placeholder="e.g. soft launch 10% first, client wants daily updates"
             value={text}
             onChange={(e) => setText(e.target.value)}
             disabled={saving}
           />
           {error ? <div className="invalid-feedback">{error}</div> : null}
-          <small className="form-text text-muted text-right">
-            {text.length} / {MAX_ORDER_NOTES_LENGTH}
-          </small>
         </form>
       ) : null}
     </Modal>

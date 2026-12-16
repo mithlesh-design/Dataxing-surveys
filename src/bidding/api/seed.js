@@ -1,7 +1,7 @@
 // Demo data for the Bidding module: bid emails received at the sales inbox, plus a few emails still
 // waiting in the inbox that "Sync Emails" pulls in. Times are relative to the moment the demo data is created.
 // Client, contact and PM names are fictional placeholders.
-import { BID_STATUS, BIDS_INBOX, BIDS_INBOX_NAME } from '../constants';
+import { BID_STATUS, BIDS_INBOX, BIDS_INBOX_NAME, DEFAULT_DEVICE } from '../constants';
 import { DEFAULT_RATE_CARD } from '../rateCards';
 import { DEFAULT_INCLUDE, newCustomRow, newMarket, newTargetGroup } from '../specs';
 
@@ -137,7 +137,7 @@ Regards,`,
       { label: 'Smartphone owners 25–35', loi: 10, ir: 55, markets: [['IN', 300]] },
     ],
     reply: 'Thanks for reaching out. Both age groups are feasible within your timeline.',
-    order: { orderType: 'B', pmName: '', after: 20 * HOUR },
+    order: { orderType: 'SO', gmPercent: 32, pmName: '', after: 20 * HOUR },
   },
   {
     key: 'bid-005',
@@ -258,8 +258,9 @@ Thanks,`,
     status: BID_STATUS.ORDERED,
     quotedAfter: 90 * MIN,
     specs: [{ label: 'HR decision makers', loi: 15, ir: 30, markets: [['IN', 100], ['SG', 50]] }],
+    device: 'desktop',
     reply: 'Thank you. Please find our quote for both markets below.',
-    order: { orderType: 'O', pmName: 'Priya Nair', after: 4 * HOUR, assignAfter: 2 * HOUR },
+    order: { orderType: 'SP/DP', gmPercent: 38, cpiFactor: 0.95, pmName: 'Priya Nair', after: 4 * HOUR, assignAfter: 2 * HOUR },
   },
 ];
 
@@ -361,7 +362,7 @@ const seedSpecs = (d) => {
         }),
       )
     : [newTargetGroup(1)];
-  return { rateCardId: DEFAULT_RATE_CARD, include: { ...DEFAULT_INCLUDE }, rows, columns };
+  return { rateCardId: DEFAULT_RATE_CARD, include: { ...DEFAULT_INCLUDE }, rows, columns, device: d.device || DEFAULT_DEVICE };
 };
 
 /**
@@ -441,6 +442,12 @@ export const buildBiddingSeed = ({ now = Date.now(), quoteFor, codeFor, nextProj
         bidCode: bid.code,
         client: bid.client,
         orderType: d.order.orderType,
+        methodology: d.order.methodology || '',
+        gmPercent: d.order.gmPercent,
+        // How far the final CPI moved from the bid CPI; turned into the order's priced scope by the API.
+        cpiFactor: d.order.cpiFactor || 1,
+        approval: null,
+        project: null,
         pmName: d.order.pmName,
         notes: '',
         receivedAt: iso(at),

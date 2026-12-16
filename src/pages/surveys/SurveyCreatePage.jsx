@@ -14,6 +14,9 @@ import { PROJECT_ID_PREFIX, countryName, isPanelCountry } from '../../data/const
 import { useApp } from '../../context/AppContext';
 import { formatDate } from '../../utils/format';
 import { SURVEYS_PATH, surveyPath } from '../../utils/routes';
+import { biddingApi } from '../../bidding/api/biddingApi';
+import { orderPath } from '../../orders/paths';
+import { orderSurveyValues, projectPrefill } from '../../orders/projectPrefill';
 
 const STEPS = [
   { key: 'setup', label: 'Project Setup' },
@@ -115,15 +118,18 @@ function Review({ form, onEdit }) {
   );
 }
 
-// Full-page Create Survey (also handles Group Clone `?clone=<id>` and Duplicate market `?clone=<id>&market=<childId>`).
+// Full-page Create Survey (also handles Group Clone `?clone=<id>`, Duplicate market `?clone=<id>&market=<childId>`
+// and Create Project from an order `?order=<DXD Order ID>`, which prefills the form from the order and links the
+// new survey back to it).
 export default function SurveyCreatePage() {
   const [search] = useSearchParams();
   const cloneId = search.get('clone');
   const marketId = search.get('market');
+  const orderKey = cloneId ? null : search.get('order');
   const navigate = useNavigate();
   const { toast, currentUser } = useApp();
   const f = useSurveyForm(null);
-  const [load, setLoad] = useState({ loading: true, error: '', options: null, source: null });
+  const [load, setLoad] = useState({ loading: true, error: '', options: null, source: null, order: null });
   const [step, setStep] = useState('setup');
   const [market, setMarket] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -131,17 +137,25 @@ export default function SurveyCreatePage() {
   const fetchAll = useCallback(async () => {
     setLoad((l) => ({ ...l, loading: true, error: '' }));
     try {
-      const [options, source] = await Promise.all([surveyApi.options(), cloneId ? surveyApi.get(cloneId) : Promise.resolve(null)]);
-      const initial = source ? clonePrefill(source, marketId) : emptyForm();
+      const [options, source, order] = await Promise.all([
+        surveyApi.options(),
+        cloneId ? surveyApi.get(cloneId) : Promise.resolve(null),
+        orderKey ? biddingApi.getOrder(orderKey) : Promise.resolve(null),
+      ]);
+      let initial = emptyForm();
+      if (source) initial = clonePrefill(source, marketId);
+      else if (order) initial = projectPrefill(order);
+      // A client that came in through Bidding may not be in the client list yet.
+      const clients = order && order.client && !options.clients.includes(order.client) ? [...options.clients, order.client] : options.clients;
       f.reset(initial);
       setMarket(initial.children[0]?.code || null);
       setStep('setup');
-      setLoad({ loading: false, error: '', options, source });
+      setLoad({ loading: false, error: '', options: { ...options, clients }, source, order });
     } catch (err) {
       setLoad((l) => ({ ...l, loading: false, error: err.message }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cloneId, marketId]);
+  }, [cloneId, marketId, orderKey]);
 
   useEffect(() => {
     fetchAll();
@@ -190,6 +204,17 @@ export default function SurveyCreatePage() {
     try {
       const saved = await surveyApi.create(toPayload(f.form), currentUser.name);
       bypass();
+      if (load.order) {
+        try {
+          await biddingApi.linkOrderProject(
+            load.order.id,
+            { surveyId: saved.id, projectId: projectIdOf(saved), projectName: saved.projectName },
+            currentUser.name,
+          );
+        } catch (linkErr) {
+          toast('warning', `${projectIdOf(saved)} was created, but order ${load.order.projectId} could not be updated: ${linkErr.message}`, { timeout: 8000 });
+        }
+      }
       toast('success', `${saved.projectName} (${projectIdOf(saved)}) created. Next: add partners and run a test in each market.`, { timeout: 6000 });
       navigate(surveyPath(saved.id, 'overview'));
     } catch (err) {
@@ -202,6 +227,9 @@ export default function SurveyCreatePage() {
   };
 
   const source = load.source;
+  const order = load.order;
+  const orderValues = order ? orderSurveyValues(order) : null;
+  const cancelTo = order ? orderPath(order.projectId) : SURVEYS_PATH;
   const cloneLabel = source
     ? marketId
       ? `Duplicating market ${source.children.find((c) => c.id === marketId)?.code || ''} of ${source.projectName}`
@@ -215,8 +243,14 @@ export default function SurveyCreatePage() {
 
   return (
     <>
-      <Breadcrumb items={[{ label: 'Surveys', to: SURVEYS_PATH }, { label: source ? 'Clone survey' : 'Create survey' }]} />
-      <PageTitle title={source ? 'Clone Survey' : 'Create Survey'} />
+      <Breadcrumb
+        items={
+          order
+            ? [{ label: 'Orders', to: orderPath(order.projectId) }, { label: `Create project from ${order.projectId}` }]
+            : [{ label: 'Surveys', to: SURVEYS_PATH }, { label: source ? 'Clone survey' : 'Create survey' }]
+        }
+      />
+      <PageTitle title={source ? 'Clone Survey' : order ? `Create Project · ${order.projectId}` : 'Create Survey'} />
 
       {load.loading ? <Spinner className="py-5" label="Loading form" /> : null}
       {load.error ? <ErrorState message={load.error} onRetry={fetchAll} /> : null}
@@ -226,6 +260,20 @@ export default function SurveyCreatePage() {
           {cloneLabel ? (
             <div className="alert alert-info">
               {cloneLabel}. Enter a new <strong>Project ID</strong> &mdash; everything else is pre-filled and can be changed. New markets start in Test.
+            </div>
+          ) : null}
+          {order?.project ? (
+            <div className="alert alert-warning">
+              Order {order.projectId} already has project <strong>{order.project.projectId}</strong> ({order.project.projectName}).{' '}
+              <Link to={surveyPath(order.project.surveyId, 'overview')}>Open it</Link> or create another project below.
+            </div>
+          ) : null}
+          {order ? (
+            <div className="alert alert-info">
+              Prefilled from order <strong>{order.projectId}</strong> ({order.client}
+              {order.pmName ? `, PM ${order.pmName}` : ''}): Project ID, PM name, client, IR, LOI, CPI, currency and markets, with each market&apos;s
+              N as its client quota. Every field can be changed.
+              {orderValues?.blended ? ' The order has different IR / CPI / LOI across its target groups or markets: IR and CPI are N-weighted averages and LOI is the longest; check them.' : ''}
             </div>
           ) : null}
           {f.serverError ? (
@@ -276,7 +324,7 @@ export default function SurveyCreatePage() {
           </div>
 
           <div className="dx-step-nav">
-            <Link to={SURVEYS_PATH} className="btn btn-link">
+            <Link to={cancelTo} className="btn btn-link">
               Cancel
             </Link>
             <div>

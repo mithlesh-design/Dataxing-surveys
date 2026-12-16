@@ -4,8 +4,8 @@ import { PM_NAMES } from '../../data/constants';
 import { formatDateTime } from '../../utils/format';
 import { useApp } from '../../context/AppContext';
 import { biddingApi } from '../api/biddingApi';
-import { ORDER_TYPES, PM_INBOX, UNASSIGNED } from '../constants';
-import { durationLabel } from '../orders';
+import { PM_INBOX, UNASSIGNED } from '../constants';
+import { durationLabel, orderTypeLabel } from '../orders';
 import { bidPath } from '../paths';
 import { orderPath } from '../../orders/paths';
 
@@ -47,8 +47,6 @@ function AssignmentCell({ order, onChanged }) {
   );
 }
 
-const typeLabel = (code) => ORDER_TYPES.find((t) => t.code === code)?.label || code;
-
 // Preview of the PM team's order queue (every raised order). Rows of the current bid are highlighted.
 export default function OrderQueue({ orders, currentBidId, highlightId, onChanged }) {
   if (!orders.length) return <p className="text-muted mb-0">No orders have been raised yet.</p>;
@@ -83,7 +81,9 @@ export default function OrderQueue({ orders, currentBidId, highlightId, onChange
               </td>
               <td>{o.client}</td>
               <td className="text-center">
-                <span className="badge badge-dark">{typeLabel(o.orderType)}</span>
+                <span className="badge badge-dark dx-bid-type-badge" title={orderTypeLabel(o)}>
+                  {orderTypeLabel(o)}
+                </span>
               </td>
               <td>
                 <AssignmentCell order={o} onChanged={onChanged} />

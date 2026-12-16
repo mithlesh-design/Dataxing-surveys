@@ -1,12 +1,13 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import Icon from '../../components/Icons';
 import { PM_NAMES } from '../../data/constants';
 import { useApp } from '../../context/AppContext';
 import { formatDateTime } from '../../utils/format';
 import { biddingApi } from '../../bidding/api/biddingApi';
-import { ORDER_TYPES, UNASSIGNED } from '../../bidding/constants';
+import { UNASSIGNED } from '../../bidding/constants';
 import { ASSIGN_TARGET_LABEL, ORDER_STATUS_BADGE, assignmentTime, durationLabel } from '../../bidding/orders';
-
-export const orderTypeLabel = (code) => ORDER_TYPES.find((t) => t.code === code)?.label || code;
+import { createSurveyPath, surveyPath } from '../../utils/routes';
 
 export function OrderStatusBadge({ status }) {
   return <span className={`badge ${ORDER_STATUS_BADGE[status] || 'badge-secondary'} dx-ord-status`}>{status}</span>;
@@ -67,5 +68,35 @@ export function PmAssignSelect({ order, onChanged, id, className = '' }) {
       </select>
       {saving ? <span className="spinner-border spinner-border-sm text-secondary dx-status-spinner" role="status" /> : null}
     </div>
+  );
+}
+
+/**
+ * Project step of an order: once a PM has it, "Create Project" opens Surveys > Create Survey prefilled from the
+ * order (Project ID, PM, client, IR, LOI, CPI, currency and markets, all editable). After that it links to the
+ * project.
+ */
+export function ProjectAction({ order, block = false }) {
+  if (order.project) {
+    return (
+      <Link
+        to={surveyPath(order.project.surveyId, 'overview')}
+        className={`dx-ord-project-link ${block ? 'd-inline-flex' : ''}`}
+        title={`Open project ${order.project.projectName}`}
+      >
+        <Icon name="assignment" size={14} />
+        {order.project.projectId}
+      </Link>
+    );
+  }
+  if (!order.pmName) return null;
+  return (
+    <Link
+      to={createSurveyPath({ fromOrder: order.projectId })}
+      className="btn btn-outline-primary btn-sm dx-ord-project-btn"
+      title={`Create the survey project for ${order.projectId}, prefilled from the order`}
+    >
+      Create Project
+    </Link>
   );
 }

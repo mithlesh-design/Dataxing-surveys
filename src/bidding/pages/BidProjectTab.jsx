@@ -1,29 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useOutletContext } from 'react-router-dom';
-import { Field, RadioGroup } from '../../components/ui/FormBits';
-import { ButtonSpinner, ErrorState, Spinner } from '../../components/ui/States';
-import { useApp } from '../../context/AppContext';
+import { ErrorState, Spinner } from '../../components/ui/States';
 import { countryName } from '../../data/constants';
-import { formatDateTime } from '../../utils/format';
 import { biddingApi } from '../api/biddingApi';
 import OrderQueue from '../components/OrderQueue';
-import { BID_STATUS, MAX_ORDER_NOTES_LENGTH, ORDER_TYPES, PM_INBOX } from '../constants';
+import RaiseOrderForm from '../components/RaiseOrderForm';
+import { PM_INBOX, deviceOption } from '../constants';
 import { ORDERS_PATH } from '../../orders/paths';
 import { formatUsd } from '../format';
 import { isComplete, quotedServices, scopeRows, signedUsd, specsTotal } from '../specs';
 
-const BLANK_ORDER = { orderType: ORDER_TYPES[0].code, notes: '' };
-
 const show = (v, suffix = '') => (Number.isFinite(v) ? `${v.toLocaleString('en-US')}${suffix}` : '—');
 
-// Tab 3: confirm the approved scope, raise the order to the PM team and see the PM order queue.
+// Tab 3: confirm the approved scope, raise the order to the PM team (order type, Final CPI, GM, minimum order
+// approval) and see the PM order queue.
 export default function BidProjectTab() {
   const { bid, setBid, reload, basePath, savedSpecs, specsDirty } = useOutletContext();
   const location = useLocation();
-  const { toast, confirm, currentUser } = useApp();
   const [queue, setQueue] = useState({ loading: true, error: '', orders: [] });
-  const [form, setForm] = useState(BLANK_ORDER);
-  const [raising, setRaising] = useState(false);
   const [highlightId, setHighlightId] = useState(null);
   const formRef = useRef(null);
 
@@ -60,34 +54,10 @@ export default function BidProjectTab() {
   const total = specsTotal(savedSpecs);
   const blocked = !complete || specsDirty;
 
-  const raise = async (e) => {
-    e.preventDefault();
-    if (blocked) return;
-    if (bid.orders.length) {
-      const ok = await confirm({
-        title: 'Raise another order?',
-        message: (
-          <>
-            {bid.code} already has order <strong>{bid.orders.map((o) => o.projectId).join(', ')}</strong>. Raise another one with a new project ID?
-          </>
-        ),
-        confirmText: 'Raise another order',
-      });
-      if (!ok) return;
-    }
-    setRaising(true);
-    try {
-      const { bid: saved, order } = await biddingApi.raiseOrder(bid.id, form, currentUser.name);
-      toast('success', `Order ${order.projectId} raised and added to the PM queue. ${saved.code} is now ${BID_STATUS.ORDERED}.`, { timeout: 6000 });
-      setBid(saved);
-      setHighlightId(order.id);
-      setForm(BLANK_ORDER);
-      loadQueue(true);
-    } catch (err) {
-      toast('error', `Order was not raised: ${err.message}`);
-    } finally {
-      setRaising(false);
-    }
+  const raised = (saved, order) => {
+    setBid(saved);
+    setHighlightId(order.id);
+    loadQueue(true);
   };
 
   let blockedNote = null;
@@ -118,6 +88,9 @@ export default function BidProjectTab() {
                   Edit specs
                 </Link>
               </div>
+              <p className="small text-muted mb-2">
+                Device compatibility: <strong className="text-body">{deviceOption(savedSpecs.device).label}</strong>
+              </p>
               <div className="table-responsive">
                 <table className="table table-sm table-bordered dx-table mb-0">
                   <thead>
@@ -217,51 +190,15 @@ export default function BidProjectTab() {
         </div>
 
         <div className="col-lg-5">
-          <form ref={formRef} className="card dx-inner-card mb-4 dx-bid-order-form" onSubmit={raise} noValidate>
-            <div className="card-body">
-              <h6 className="dx-section-title">Raise Order</h6>
-              {blockedNote}
-              {bid.orders.length ? (
-                <div className="alert alert-info py-2 small">
-                  Already ordered:{' '}
-                  {bid.orders.map((o) => (
-                    <span key={o.id} className="d-inline-block mr-2">
-                      <strong>{o.projectId}</strong> ({formatDateTime(o.receivedAt)})
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-              <Field label="Order Type" required>
-                <RadioGroup
-                  name="order-type"
-                  options={ORDER_TYPES.map((t) => ({ value: t.code, label: t.label }))}
-                  value={form.orderType}
-                  onChange={(v) => setForm((f) => ({ ...f, orderType: v }))}
-                />
-              </Field>
-              <Field label="Notes for PM" htmlFor="order-notes" hint="Optional">
-                <textarea
-                  id="order-notes"
-                  className="form-control"
-                  rows={3}
-                  maxLength={MAX_ORDER_NOTES_LENGTH}
-                  placeholder="e.g. soft launch 10% first, client wants daily updates"
-                  value={form.notes}
-                  onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
-                />
-              </Field>
-              <button
-                type="submit"
-                className="btn btn-primary rounded-pill px-3"
-                disabled={blocked || raising}
-                title={blocked ? 'Complete and save the specs first' : undefined}
-              >
-                {raising ? <ButtonSpinner /> : null}
-                Raise Order
-              </button>
-              <small className="text-muted d-block mt-2">Creates a new DXD project ID, marks this bid Ordered and adds it to the PM queue.</small>
-            </div>
-          </form>
+          <RaiseOrderForm
+            bid={bid}
+            specs={savedSpecs}
+            blocked={blocked}
+            blockedNote={blockedNote}
+            formRef={formRef}
+            onRaised={raised}
+            onBidChange={setBid}
+          />
         </div>
       </div>
 
