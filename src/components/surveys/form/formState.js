@@ -1,7 +1,30 @@
 import { newChild } from '../../../api/seed';
-import { todayYmd } from '../../../utils/format';
+import { isPanelCountry } from '../../../data/constants';
+import { addMonths, todayYmd } from '../../../utils/format';
 
 const NUMERIC_CHILD_KEYS = ['clientQuota', 'completePoints', 'terminatePoints', 'overQuotaPoints', 'qualityTerminatePoints', 'dxQuota'];
+
+// A project ends 2 months after it starts unless another end date is entered.
+const PROJECT_MONTHS = 2;
+export const defaultEndDate = (startDate) => (startDate ? addMonths(startDate, PROJECT_MONTHS) : '');
+
+// Panel launch settings of a panel market: set on the market's Schedule page, not in the project setup.
+export const LAUNCH_KEYS = [
+  'smsName',
+  'preScreen',
+  'preScreenQuestionIds',
+  'pointAllocation',
+  'dxQuotaEnabled',
+  'dxQuota',
+  'sendSurvey',
+  'completePoints',
+  'terminatePoints',
+  'overQuotaPoints',
+  'disclaimer',
+];
+const isLaunchKey = (child, key) => isPanelCountry(child.code) && LAUNCH_KEYS.includes(key);
+export const launchSettings = (child) => Object.fromEntries(Object.entries(child).filter(([k]) => isLaunchKey(child, k)));
+export const marketSettings = (child) => Object.fromEntries(Object.entries(child).filter(([k]) => !isLaunchKey(child, k)));
 
 // Form inputs work with strings; the API stores numbers.
 const childToForm = (child) => {
@@ -32,7 +55,7 @@ export const emptyForm = () => ({
   surveyLength: '0',
   speederLimit: '0',
   startDate: todayYmd(),
-  endDate: '',
+  endDate: defaultEndDate(todayYmd()),
   costPerInterview: '0',
   currency: '',
   excludeSurveys: [],
@@ -82,7 +105,7 @@ export const clonePrefill = (survey, onlyChildId = null) => {
     projectNumber: '',
     status: 'Test',
     startDate: today,
-    endDate: survey.endDate >= today ? survey.endDate : '',
+    endDate: survey.endDate >= today ? survey.endDate : defaultEndDate(today),
     excludeSurveys: Array.from(new Set([...(survey.excludeSurveys || []), survey.projectName])),
     children,
   };

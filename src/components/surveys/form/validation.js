@@ -73,9 +73,10 @@ export const validateSurvey = (form) => {
     if (c.preScreen && !c.preScreenQuestionIds.length) e.preScreenQuestionIds = 'Pick at least one pre-screen question.';
 
     if (isPanelCountry(c.code)) {
-      if (!c.smsName.trim()) e.smsName = 'SMS/WhatsApp Name is required.';
+      // Set on the Schedule page: a project can be created before its panel launch is decided.
+      const messages = c.sendSurvey.sms || c.sendSurvey.whatsapp;
+      if (messages && !c.smsName.trim()) e.smsName = 'Required to send by SMS or WhatsApp.';
       else if (c.smsName.length > 30) e.smsName = 'Maximum 30 characters.';
-      if (!c.sendSurvey.email && !c.sendSurvey.sms && !c.sendSurvey.whatsapp) e.sendSurvey = 'Select at least one channel.';
       if (c.dxQuotaEnabled && (!isInt(c.dxQuota) || Number(c.dxQuota) < 1)) e.dxQuota = 'DX Quota must be at least 1.';
       ['completePoints', 'terminatePoints', 'overQuotaPoints'].forEach((k) => {
         if (!isInt(c[k]) || Number(c[k]) < 0) e[k] = 'Enter a whole number (0 or more).';

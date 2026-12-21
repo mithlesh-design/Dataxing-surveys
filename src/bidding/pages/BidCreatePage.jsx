@@ -1,19 +1,21 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import Breadcrumb from '../../components/ui/Breadcrumb';
 import PageTitle from '../../components/ui/PageTitle';
-import { Field, RadioGroup } from '../../components/ui/FormBits';
+import { Field } from '../../components/ui/FormBits';
 import { ButtonSpinner } from '../../components/ui/States';
 import useUnsavedChanges from '../../hooks/useUnsavedChanges';
 import { useApp } from '../../context/AppContext';
 import { CLIENTS } from '../../data/constants';
+import { canEditBids } from '../../data/users';
 import { biddingApi } from '../api/biddingApi';
 import SalesCcField from '../components/SalesCcField';
-import { BID_OWNERS, BIDS_INBOX, DEFAULT_SALES_CC, SEGMENTS, UNASSIGNED } from '../constants';
+import SegmentChecks from '../components/SegmentChecks';
+import { BID_OWNERS, BIDS_INBOX, DEFAULT_SALES_CC, DEFAULT_SEGMENTS, UNASSIGNED } from '../constants';
 import { emailListError, isEmail } from '../format';
 import { BIDDING_PATH, bidPath } from '../paths';
 
-const BLANK = { client: '', contactName: '', contactEmail: '', cc: '', subject: '', segment: 'B2C', assignedTo: '', body: '' };
+const BLANK = { client: '', contactName: '', contactEmail: '', cc: '', subject: '', segments: DEFAULT_SEGMENTS, assignedTo: '', body: '' };
 
 const validate = (f) => {
   const e = {};
@@ -24,6 +26,7 @@ const validate = (f) => {
   if (cc) e.cc = cc;
   if (!f.subject.trim()) e.subject = 'Subject is required.';
   if (!f.body.trim()) e.body = 'Paste the client brief.';
+  if (!f.segments.length) e.segments = 'Choose at least one segment.';
   return e;
 };
 
@@ -77,6 +80,8 @@ export default function BidCreatePage() {
       setSubmitting(false);
     }
   };
+
+  if (!canEditBids(currentUser)) return <Navigate to={BIDDING_PATH} replace />;
 
   return (
     <>
@@ -134,8 +139,8 @@ export default function BidCreatePage() {
                 </Field>
               </div>
               <div className="col-lg-5 mt-3 mt-lg-0">
-                <Field label="Segment" required>
-                  <RadioGroup name="bc-segment" options={SEGMENTS} value={form.segment} onChange={(v) => set('segment', v)} />
+                <Field label="Segment" required hint="Choose one or more" error={errors.segments}>
+                  <SegmentChecks id="bc-segment" value={form.segments} onChange={(v) => set('segments', v)} />
                 </Field>
                 <Field label="Assigned To" htmlFor="bc-owner">
                   <select

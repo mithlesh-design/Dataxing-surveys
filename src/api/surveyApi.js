@@ -567,7 +567,7 @@ export const surveyApi = {
       const survey = findSurvey(state, surveyId);
       const child = findChild(survey, code);
       if (!isPanelCountry(code)) throw new ApiError(`${countryName(code)} is not a DataXing panel market, so emails cannot be scheduled.`);
-      if (!child.sendSurvey?.email) throw new ApiError('Email is not enabled for this market. Turn it on under Markets → Send Survey.');
+      if (!child.sendSurvey?.email) throw new ApiError('Email is not enabled for this market. Turn it on under Schedule → Panel launch → Send Survey.');
       const template = survey.emailTemplates.find((t) => t.id === data.templateId && t.code === code);
       if (!template) throw new ApiError('Choose a template.', { field: 'templateId' });
       if (!template.active) throw new ApiError(`Template "${template.name}" is inactive.`, { field: 'templateId' });

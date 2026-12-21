@@ -1,11 +1,13 @@
 // Demo data for the Bidding module: bid emails received at the sales inbox, plus a few emails still
 // waiting in the inbox that "Sync Emails" pulls in. Times are relative to the moment the demo data is created.
 // Client, contact and PM names are fictional placeholders.
-import { BID_STATUS, BIDS_INBOX, BIDS_INBOX_NAME, DEFAULT_DEVICE } from '../constants';
+import { ALL_DEVICES, BASE_CURRENCY, BID_STATUS, BIDS_INBOX, BIDS_INBOX_NAME } from '../constants';
 import { DEFAULT_RATE_CARD } from '../rateCards';
 import { DEFAULT_INCLUDE, newCustomRow, newMarket, newTargetGroup } from '../specs';
+import { buildQuoteSubject } from '../quoteEmail';
 
-const MIN = 60000;
+const SECOND = 1000;
+const MIN = 60 * SECOND;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 
@@ -19,17 +21,18 @@ const contact = (name, company) => {
 const signature = (name, role, company) => `${name}\n${role}, ${company}`;
 
 /*
- * Each entry: client, contact person, segment, assignee, subject, brief, attachments, cc,
+ * Each entry: client, contact person, segments, assignee, subject, brief, attachments, cc,
  * and for older bids the follow-up (status, specs, replies, order).
- * specs: target groups with LOI / IR and their markets as [code, N] or [code, N, manual CPI];
- * rows: custom matrix rows with one value per target group.
+ * specs: target groups with LOI / IR and their markets as [code, N] or [code, N, manual CPI], and optionally their
+ * own segments and an overall N; rows: custom matrix rows with one value per target group.
+ * clientReply: a reply that is still on its way and reaches the inbox shortly after the demo data is created.
  */
 const BIDS = [
   {
     key: 'bid-001',
     client: 'Pinnacle Panel Group',
     person: ['Rachel Adams', 'Project Manager'],
-    segment: 'B2C',
+    segments: ['B2C'],
     assignedTo: 'Vishal',
     ago: 40 * MIN,
     subject: 'RFQ: US grocery shoppers 18+, N=500, LOI 15',
@@ -55,7 +58,7 @@ Thanks,`,
     key: 'bid-002',
     client: 'Redwood Intelligence',
     person: ['Daniel Brooks', 'Research Director'],
-    segment: 'B2B',
+    segments: ['B2B'],
     assignedTo: 'Vishal',
     ago: 14 * HOUR,
     subject: 'Bid request: IT decision makers – UK & Germany',
@@ -81,7 +84,7 @@ Best regards,`,
     key: 'bid-003',
     client: 'Keystone Surveys',
     person: ['Meera Shah', 'Senior Account Manager'],
-    segment: 'Other',
+    segments: ['Other'],
     assignedTo: 'Gagan',
     ago: DAY + 4 * HOUR,
     subject: 'Quote needed: US oncologists (HCP), N=60',
@@ -107,12 +110,22 @@ Kind regards,`,
     specs: [{ label: 'US oncologists', loi: 20, ir: 5, markets: [['US', 60, 85]] }],
     rows: [{ type: 'text', label: 'Honoraria', values: ['Included in CPI'] }],
     reply: 'Thank you for the opportunity. We can support this study with our verified HCP panel.',
+    clientReply: {
+      after: 45 * SECOND,
+      body: `Hi Gagan,
+
+Thanks for the quote. The CPI works for us.
+
+Could you confirm how soon you can start, and whether the timeline holds if we add 15 completes from Canada?
+
+Kind regards,`,
+    },
   },
   {
     key: 'bid-004',
     client: 'Horizon Consumer Studies',
     person: ['Arjun Kapoor', 'Field Manager'],
-    segment: 'B2C',
+    segments: ['B2C'],
     assignedTo: 'Gagan',
     ago: 3 * DAY,
     subject: 'Feasibility & CPI: India smartphone owners 18–35',
@@ -137,13 +150,13 @@ Regards,`,
       { label: 'Smartphone owners 25–35', loi: 10, ir: 55, markets: [['IN', 300]] },
     ],
     reply: 'Thanks for reaching out. Both age groups are feasible within your timeline.',
-    order: { orderType: 'SO', gmPercent: 32, pmName: '', after: 20 * HOUR },
+    order: { orderType: 'SAMPLE_ONLY', pmName: '', after: 20 * HOUR },
   },
   {
     key: 'bid-005',
     client: 'Apex Insights',
     person: ['Laura Chen', 'Procurement Lead'],
-    segment: 'B2B',
+    segments: ['B2B'],
     assignedTo: 'Vishal',
     ago: 5 * DAY,
     subject: 'Bid: SMB owners (1–49 employees), US & Canada',
@@ -182,7 +195,7 @@ Best,`,
     key: 'bid-006',
     client: 'Northwind Research',
     person: ['Tom Wilson', 'Project Lead'],
-    segment: 'Other',
+    segments: ['Other'],
     assignedTo: 'Gagan',
     ago: 6 * DAY,
     subject: 'RFQ: Parents of children with type 1 diabetes, UK',
@@ -215,7 +228,7 @@ Happy to help with any future projects.`,
     key: 'bid-007',
     client: 'Meridian Sampling',
     person: ['Sophie Martin', 'Sampling Manager'],
-    segment: 'B2C',
+    segments: ['B2C'],
     assignedTo: '',
     ago: 20 * MIN,
     subject: 'Pricing request: US auto intenders (next 12 months), N=300',
@@ -238,7 +251,7 @@ Thanks in advance,`,
     key: 'bid-008',
     client: 'BlueOrbit Research',
     person: ['Kenji Watanabe', 'Regional Director APAC'],
-    segment: 'B2B',
+    segments: ['B2B'],
     assignedTo: 'Vishal',
     ago: 2 * DAY,
     subject: 'Quick quote: HR decision makers – India & Singapore',
@@ -258,9 +271,66 @@ Thanks,`,
     status: BID_STATUS.ORDERED,
     quotedAfter: 90 * MIN,
     specs: [{ label: 'HR decision makers', loi: 15, ir: 30, markets: [['IN', 100], ['SG', 50]] }],
-    device: 'desktop',
+    devices: ['desktop'],
     reply: 'Thank you. Please find our quote for both markets below.',
-    order: { orderType: 'SP/DP', gmPercent: 38, cpiFactor: 0.95, pmName: 'Priya Nair', after: 4 * HOUR, assignAfter: 2 * HOUR },
+    order: { orderType: 'SURVEY_PROGRAMMING', cpiFactor: 0.95, pmName: 'Priya Nair', after: 4 * HOUR, assignAfter: 2 * HOUR },
+  },
+  {
+    key: 'bid-009',
+    client: 'Summit Health Research',
+    person: ['Elena Rossi', 'Senior Project Manager'],
+    segments: ['B2B', 'B2C'],
+    assignedTo: 'Gagan',
+    ago: 20 * HOUR,
+    subject: 'RFQ: Diabetes study – patients (N=1,000) and nurses, US / UK / Germany',
+    cc: [],
+    body: `Hi team,
+
+Please quote for a two-audience diabetes study.
+
+1. Patients diagnosed with type 2 diabetes: overall N=1,000 (US 500, UK 300, Germany 200), IR 30%
+2. Registered nurses in diabetes care: overall N=150 (US 100, UK 50), IR 8%
+
+LOI: 15 minutes for both audiences.
+
+Kind regards,`,
+    attachments: [{ name: 'Diabetes_study_brief.pdf', size: 118 * KB }],
+    status: BID_STATUS.ORDERED,
+    quotedAfter: 3 * HOUR,
+    specs: [
+      { label: 'Type 2 diabetes patients', segments: ['B2C'], loi: 15, ir: 30, overallN: 1000, markets: [['US', 500], ['UK', 300], ['DE', 200]] },
+      { label: 'Diabetes care nurses', segments: ['B2B'], loi: 15, ir: 8, overallN: 150, markets: [['US', 100], ['UK', 50]] },
+    ],
+    reply: 'Thank you for the details. Both audiences are feasible in all markets.',
+    order: { orderType: 'SAMPLE_ONLY', pmName: '', after: 17 * HOUR },
+  },
+  {
+    key: 'bid-010',
+    client: 'Saffron Insights',
+    person: ['Vikram Rao', 'Insights Director'],
+    segments: ['B2C'],
+    assignedTo: 'Vishal',
+    ago: 22 * HOUR,
+    subject: 'Quote: Online grocery users, India, N=400 (billing in INR)',
+    cc: [],
+    body: `Hello,
+
+We would like to field an online grocery study in India.
+
+Sample: N=400, users of quick-commerce apps in the last 3 months
+LOI: 12 minutes
+IR: 45%
+
+Please raise the order in INR.
+
+Regards,`,
+    attachments: [],
+    status: BID_STATUS.ORDERED,
+    quotedAfter: 2 * HOUR,
+    specs: [{ label: 'Online grocery users', loi: 12, ir: 45, markets: [['IN', 400]] }],
+    devices: ['tablet', 'mobile'],
+    reply: 'Thank you for reaching out. Please find our quote below; we can bill in INR.',
+    order: { orderType: 'FULL_SERVICE', currency: 'INR', fxRate: '85', pmName: 'Priya Nair', after: 14 * HOUR, assignAfter: 25 * MIN },
   },
 ];
 
@@ -269,7 +339,7 @@ const INBOX = [
   {
     client: 'Fieldstone MR',
     person: ['Hannah Lee', 'Research Executive'],
-    segment: 'B2C',
+    segments: ['B2C'],
     subject: 'RFQ: Dog owners – US & UK, N=400',
     body: `Hi DataXing,
 
@@ -284,7 +354,7 @@ Thanks,`,
   {
     client: 'Cobalt Analytics',
     person: ['Yuki Tanaka', 'Senior Researcher'],
-    segment: 'B2B',
+    segments: ['B2B'],
     subject: 'Bid request: Finance decision makers, Japan (N=80)',
     body: `Hello,
 
@@ -302,7 +372,7 @@ Regards,`,
   {
     client: 'Lumen Field Services',
     person: ['Grace Ramos', 'Project Coordinator'],
-    segment: 'Other',
+    segments: ['Other'],
     subject: 'Quote: Registered nurses, Philippines, N=100',
     body: `Hi,
 
@@ -333,6 +403,15 @@ export const inboundMessage = ({ client, person, subject, body, attachments = []
   };
 };
 
+// What a client answers in the demo after a quote has been sent.
+export const DEMO_REPLY = `Hi,
+
+Thank you for the quote. We are reviewing it with our client.
+
+Could you confirm that the feasibility and CPI hold if we start next week?
+
+Regards,`;
+
 const outboundMessage = ({ to, cc = [], subject, body, at, sentBy }) => ({
   id: `${at}-out`,
   direction: 'out',
@@ -340,7 +419,7 @@ const outboundMessage = ({ to, cc = [], subject, body, at, sentBy }) => ({
   to,
   cc,
   at,
-  subject: subject.startsWith('Re:') ? subject : `Re: ${subject}`,
+  subject,
   body,
   attachments: [],
   sentBy,
@@ -355,24 +434,27 @@ const seedSpecs = (d) => {
     ? d.specs.map((s, i) =>
         newTargetGroup(i + 1, {
           label: s.label,
+          segments: s.segments || d.segments,
+          overallN: s.overallN ? String(s.overallN) : '',
           loi: String(s.loi),
           ir: String(s.ir),
           markets: s.markets.map(([code, n, cpi]) => newMarket(code, { n: String(n), ...(cpi ? { cpi: String(cpi), cpiManual: true } : {}) })),
           custom: Object.fromEntries(rows.map((r, j) => [r.id, String(d.rows[j].values?.[i] ?? '')])),
         }),
       )
-    : [newTargetGroup(1)];
-  return { rateCardId: DEFAULT_RATE_CARD, include: { ...DEFAULT_INCLUDE }, rows, columns, device: d.device || DEFAULT_DEVICE };
+    : [newTargetGroup(1, { segments: d.segments })];
+  return { rateCardId: DEFAULT_RATE_CARD, include: { ...DEFAULT_INCLUDE }, rows, columns, devices: d.devices || [...ALL_DEVICES] };
 };
 
 /**
- * Builds bids and orders. `quoteFor(bid)` renders the pricing table for seeded replies,
+ * Builds bids, orders and the client replies that are still on their way. `quoteFor(bid)` renders the pricing table for seeded replies,
  * `codeFor()` allocates Bid IDs and `nextProjectNumber()` allocates DXD order numbers.
  */
 export const buildBiddingSeed = ({ now = Date.now(), quoteFor, codeFor, nextProjectNumber }) => {
   const iso = (ms) => new Date(ms).toISOString();
   const bids = [];
   const orders = [];
+  const replies = [];
 
   const ordered = BIDS.slice().sort((a, b) => b.ago - a.ago);
   ordered.forEach((d) => {
@@ -386,7 +468,7 @@ export const buildBiddingSeed = ({ now = Date.now(), quoteFor, codeFor, nextProj
       contactName: first.from.name,
       contactEmail: first.from.email,
       subject: d.subject,
-      segment: d.segment,
+      segments: d.segments,
       assignedTo: d.assignedTo,
       status: d.status,
       statusReason: d.statusReason || '',
@@ -407,7 +489,7 @@ export const buildBiddingSeed = ({ now = Date.now(), quoteFor, codeFor, nextProj
         outboundMessage({
           to: [first.from.email],
           cc: first.cc,
-          subject: d.subject,
+          subject: buildQuoteSubject(d.subject, bid),
           at: iso(at),
           sentBy: owner,
           body: `Hi ${first.from.name.split(' ')[0]},\n\n${d.reply}\n\n${quoteFor(bid)}\n\nBest regards,\n${owner}\n${BIDS_INBOX_NAME} | ${BIDS_INBOX}`,
@@ -419,11 +501,11 @@ export const buildBiddingSeed = ({ now = Date.now(), quoteFor, codeFor, nextProj
 
     if (d.followUp) {
       const at = received + d.followUp.after;
-      bid.thread.push(inboundMessage({ ...d, subject: `Re: ${d.subject}`, body: d.followUp.body, attachments: [], at: iso(at) }));
+      bid.thread.push(inboundMessage({ ...d, subject: buildQuoteSubject(d.subject, bid), body: d.followUp.body, attachments: [], at: iso(at) }));
     }
     if (d.decline) {
       const at = received + d.decline.after;
-      bid.thread.push(outboundMessage({ to: [first.from.email], subject: d.subject, body: `${d.decline.body}\n\nBest regards,\n${owner}\n${BIDS_INBOX_NAME} | ${BIDS_INBOX}`, at: iso(at), sentBy: owner }));
+      bid.thread.push(outboundMessage({ to: [first.from.email], subject: buildQuoteSubject(d.subject, bid), body: `${d.decline.body}\n\nBest regards,\n${owner}\n${BIDS_INBOX_NAME} | ${BIDS_INBOX}`, at: iso(at), sentBy: owner }));
     }
     if (d.statusReason) {
       const at = received + (d.followUp?.after || d.decline?.after || HOUR) + 10 * MIN;
@@ -443,10 +525,13 @@ export const buildBiddingSeed = ({ now = Date.now(), quoteFor, codeFor, nextProj
         client: bid.client,
         orderType: d.order.orderType,
         methodology: d.order.methodology || '',
-        gmPercent: d.order.gmPercent,
+        currency: d.order.currency || BASE_CURRENCY,
+        fxRate: d.order.fxRate || '',
         // How far the final CPI moved from the bid CPI; turned into the order's priced scope by the API.
         cpiFactor: d.order.cpiFactor || 1,
         approval: null,
+        documents: [],
+        additionalMarkets: [],
         project: null,
         pmName: d.order.pmName,
         notes: '',
@@ -454,11 +539,17 @@ export const buildBiddingSeed = ({ now = Date.now(), quoteFor, codeFor, nextProj
         assignedAt,
         raisedBy: owner,
       });
-      bid.log.push({ id: `${d.key}-l6`, at: iso(at), who: owner, type: 'order', text: `Order DXD-${number} raised (type ${d.order.orderType})` });
+      bid.log.push({ id: `${d.key}-l6`, at: iso(at), who: owner, type: 'order', text: `Order DXD-${number} raised` });
+    }
+
+    if (d.clientReply) {
+      const dueAt = iso(now + d.clientReply.after);
+      const message = inboundMessage({ ...d, subject: buildQuoteSubject(d.subject, bid), body: d.clientReply.body, attachments: [], at: dueAt });
+      replies.push({ id: `${d.key}-reply`, dueAt, message });
     }
 
     bids.push(bid);
   });
 
-  return { bids, orders };
+  return { bids, orders, replies };
 };

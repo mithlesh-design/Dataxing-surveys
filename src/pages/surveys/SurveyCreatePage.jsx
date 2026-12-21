@@ -24,7 +24,10 @@ const STEPS = [
   { key: 'review', label: 'Review & Create' },
 ];
 
-const sendLabel = (s) => [s.email && 'Email', s.sms && 'SMS', s.whatsapp && 'WhatsApp'].filter(Boolean).join(', ') || '—';
+const preScreenLabel = (c) => {
+  if (c.preScreen) return `${c.preScreenQuestionIds.length} question(s)`;
+  return isPanelCountry(c.code) ? 'Set on Schedule' : 'No';
+};
 
 function Review({ form, onEdit }) {
   const quota = form.children.reduce((n, c) => n + (Number(c.clientQuota) || 0), 0);
@@ -84,7 +87,6 @@ function Review({ form, onEdit }) {
                   <th>Child project</th>
                   <th>Quota</th>
                   <th>Survey links</th>
-                  <th>Panel settings</th>
                   <th>Pre-screen</th>
                 </tr>
               </thead>
@@ -97,12 +99,7 @@ function Review({ form, onEdit }) {
                     <td>{childNameOf(form, c)}</td>
                     <td>{c.clientQuota}</td>
                     <td>{c.useUniqueLinks ? `${c.liveLinks.length} unique live link(s)` : 'Test + Live URL'}</td>
-                    <td>
-                      {isPanelCountry(c.code)
-                        ? `${c.completePoints} pts · ${sendLabel(c.sendSurvey)} · ${c.pointAllocation}`
-                        : 'External market'}
-                    </td>
-                    <td>{c.preScreen ? `${c.preScreenQuestionIds.length} question(s)` : 'No'}</td>
+                    <td>{preScreenLabel(c)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -112,7 +109,8 @@ function Review({ form, onEdit }) {
       </div>
       <div className="alert alert-info">
         Partners are added after the survey is created, from the survey&apos;s <strong>Partners</strong> tab. The readiness checklist on the
-        Overview will guide you through testing and going live.
+        Overview will guide you through testing and going live. Panel launch settings (SMS/WhatsApp, points, Send Survey) are on each panel
+        market&apos;s <strong>Schedule</strong> page.
       </div>
     </>
   );
@@ -202,13 +200,27 @@ export default function SurveyCreatePage() {
     setSubmitting(true);
     f.setServerError(null);
     try {
+      // An order has one project: check again in case it was created meanwhile.
+      if (load.order) {
+        const latest = await biddingApi.getOrder(load.order.id);
+        if (latest.project) {
+          setLoad((l) => ({ ...l, order: latest }));
+          setSubmitting(false);
+          return;
+        }
+      }
       const saved = await surveyApi.create(toPayload(f.form), currentUser.name);
       bypass();
       if (load.order) {
         try {
           await biddingApi.linkOrderProject(
             load.order.id,
-            { surveyId: saved.id, projectId: projectIdOf(saved), projectName: saved.projectName },
+            {
+              surveyId: saved.id,
+              projectId: projectIdOf(saved),
+              projectName: saved.projectName,
+              markets: saved.children.map((c) => ({ code: c.code, n: c.clientQuota })),
+            },
             currentUser.name,
           );
         } catch (linkErr) {
@@ -255,17 +267,29 @@ export default function SurveyCreatePage() {
       {load.loading ? <Spinner className="py-5" label="Loading form" /> : null}
       {load.error ? <ErrorState message={load.error} onRetry={fetchAll} /> : null}
 
-      {!load.loading && !load.error && f.form ? (
+      {!load.loading && !load.error && order?.project ? (
+        <div className="card dx-inner-card">
+          <div className="card-body text-center py-5">
+            <h5>The project was already created</h5>
+            <p className="text-muted">
+              Order {order.projectId} already has project <strong>{order.project.projectId}</strong> ({order.project.projectName}). An order has one
+              project.
+            </p>
+            <Link to={surveyPath(order.project.surveyId, 'overview')} className="btn btn-primary rounded-pill px-3 mr-2">
+              Open project
+            </Link>
+            <Link to={orderPath(order.projectId)} className="btn btn-outline-secondary rounded-pill px-3">
+              Back to order
+            </Link>
+          </div>
+        </div>
+      ) : null}
+
+      {!load.loading && !load.error && f.form && !order?.project ? (
         <>
           {cloneLabel ? (
             <div className="alert alert-info">
               {cloneLabel}. Enter a new <strong>Project ID</strong> &mdash; everything else is pre-filled and can be changed. New markets start in Test.
-            </div>
-          ) : null}
-          {order?.project ? (
-            <div className="alert alert-warning">
-              Order {order.projectId} already has project <strong>{order.project.projectId}</strong> ({order.project.projectName}).{' '}
-              <Link to={surveyPath(order.project.surveyId, 'overview')}>Open it</Link> or create another project below.
             </div>
           ) : null}
           {order ? (

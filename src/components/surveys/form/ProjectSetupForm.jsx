@@ -1,6 +1,8 @@
+import { useRef } from 'react';
 import Select from 'react-select';
 import { DESCRIPTIONS, PROJECT_ID_PREFIX, SURVEY_STATUSES } from '../../../data/constants';
 import { Check, Field, RadioGroup, selectPortalProps, selectStyles } from '../../ui/FormBits';
+import { defaultEndDate } from './formState';
 
 // Project-level survey fields (Create step 1 and the workspace Setup tab). Markets live in MarketsEditor.
 // `showStatus`: only on Create; in the workspace, status changes go through the confirmed status controls.
@@ -15,6 +17,19 @@ export default function ProjectSetupForm({ f, options, showStatus = false }) {
     onBlur: () => touch(key),
     ...extra,
   });
+
+  // The end date follows the start date (2 months later) until it is changed by hand.
+  const followsStart = useRef(false);
+  const changeStart = (e) => {
+    const start = e.target.value;
+    if (!form.endDate || form.endDate === defaultEndDate(form.startDate)) followsStart.current = true;
+    if (followsStart.current && start) set('endDate', defaultEndDate(start));
+    set('startDate', start);
+  };
+  const changeEnd = (e) => {
+    followsStart.current = false;
+    set('endDate', e.target.value);
+  };
 
   const clientOptions = options.clients.map((c) => ({ value: c, label: c }));
   const projectOptions = options.projects.map((p) => ({ value: p.projectName, label: p.projectName }));
@@ -130,10 +145,11 @@ export default function ProjectSetupForm({ f, options, showStatus = false }) {
 
       <div className="form-row">
         <Field label="Start Date" required htmlFor="sf-startDate" error={err('startDate')} className="col-md-6">
-          <input {...text('startDate')} type="date" />
+          <input {...text('startDate')} type="date" onChange={changeStart} />
         </Field>
         <Field label="End Date" required htmlFor="sf-endDate" error={err('endDate')} className="col-md-6">
-          <input {...text('endDate')} type="date" min={form.startDate || undefined} />
+          <input {...text('endDate')} type="date" min={form.startDate || undefined} onChange={changeEnd} />
+          <small className="form-text text-muted">2 months after the start date unless you change it.</small>
         </Field>
       </div>
 

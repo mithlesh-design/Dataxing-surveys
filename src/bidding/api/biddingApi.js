@@ -3,22 +3,38 @@
 // real loading / success / error paths. To connect a backend (e.g. the xing@dataxing.com email sync),
 // keep these function signatures and replace each request(...) body with a fetch call.
 import { ApiError, readDb as readSurveyDb } from '../../api/surveyApi';
-import { PM_NAMES, PROJECT_ID_PREFIX } from '../../data/constants';
+import { COUNTRIES, PM_NAMES, PROJECT_ID_PREFIX, countryName } from '../../data/constants';
+import {
+  ASSIGNMENT_LOCKED,
+  PM_NOTES_LOCKED,
+  SALES_READ_ONLY,
+  canApproveOrders,
+  canAssignBid,
+  canEditBids,
+  canEditPmNotes,
+  pmEmail,
+  userByName,
+} from '../../data/users';
 import { toYmd } from '../../utils/format';
 import { uuid } from '../../utils/ids';
 import {
+  BASE_CURRENCY,
   BID_OWNERS,
   BID_STAGES,
   BID_STATUS,
   BID_STATUSES,
   BIDS_INBOX,
   BIDS_INBOX_NAME,
+  DOCUMENT_TYPES,
+  MAX_DOCUMENTS,
   MIN_ORDER_VALUE_USD,
   ORDER_APPROVERS,
   ORDER_TYPE_OTHERS,
-  SEGMENTS,
   UNASSIGNED,
   needsReason,
+  normalizeDevices,
+  normalizeSegments,
+  segmentLabel,
 } from '../constants';
 import { DEFAULT_RATE_CARD } from '../rateCards';
 import {
@@ -27,30 +43,47 @@ import {
   normalizeColumn,
   normalizeRow,
   isBlankService,
-  normalizeDevice,
   normalizeService,
   quotedServices,
   quoteText,
   scopeRows,
   specsFromBid,
+  specsSegments,
   specsShapeError,
   specsTotal,
   validateSpecs,
 } from '../specs';
-import { emailListError, formatUsd, isEmail, outgoingCc, parseEmailList, randomBidCode, statusText, withSalesCc } from '../format';
-import { buildEmailContent, buildQuoteSubject } from '../quoteEmail';
-import { ORDER_STAGES, inOrderStage, msBetween, orderMarkets, orderStatus, orderTargeting, orderTracking, orderTypeLabel } from '../orders';
-import { approvalState, defaultFinalCpis, orderPricing, roundCents, validateOrderForm, withFinalCpis } from '../raiseOrder';
-import { buildBiddingSeed, inboundMessage, inboxSeed } from './seed';
+import { emailListError, formatMoney, formatUsd, isEmail, outgoingCc, parseEmailList, randomBidCode, statusText, withSalesCc } from '../format';
+import { buildEmailContent, buildQuoteSubject, refsInSubject } from '../quoteEmail';
+import { assignmentEmail } from '../assignmentEmail';
+import {
+  MARKET_SOURCE,
+  ORDER_STAGES,
+  inOrderStage,
+  lastDayOrders,
+  msBetween,
+  orderCountryCodes,
+  orderMarkets,
+  orderStatus,
+  orderTargeting,
+  orderTracking,
+  orderTypeLabel,
+  originalCodes,
+} from '../orders';
+import { approvalState, blankOrderForm, orderLines, orderPricing, roundCents, validateOrderForm, withOrderValues } from '../raiseOrder';
+import { isUnreadReply, replySnippet } from '../reply';
+import { DEMO_REPLY, buildBiddingSeed, inboundMessage, inboxSeed } from './seed';
 
 const DB_KEY = 'dx-bidding-db';
-// Version 4: order types SO / SP/DP / QUAL / Others, Final CPI and GM on orders, device compatibility in the specs.
-// (3: DXQ- Bid IDs, N / CPI per market, custom rows.) Older demo data is replaced by a fresh seed.
-const DB_VERSION = 4;
+// Version 5: several segments per target group, overall N, device checkboxes, order currency / documents /
+// additional countries, tracked client replies. Older demo data is replaced by a fresh seed.
+const DB_VERSION = 5;
 // Same switch as surveyApi: localStorage "dx-fail-rate" between 0 and 1 simulates flaky network calls.
 const FAIL_RATE_KEY = 'dx-fail-rate';
 // Emails pulled from the inbox per "Sync Emails" click.
 const SYNC_BATCH = 2;
+// Demo only: how long after a quote is sent the client answers on the same thread.
+const DEMO_REPLY_DELAY_MS = 30000;
 
 let db = null;
 
@@ -81,19 +114,33 @@ const nextProjectNumber = (orders) => {
 };
 
 /**
- * Scope of an order as it was raised: each market priced at its Final CPI (`cpi`, with the bid CPI kept as
- * `bidCpi`), the bid's fees / discounts recomputed on that, the additional services, the order value (`total`)
- * and the device compatibility. Without `finalCpi` the bid CPIs are used.
+ * Scope of an order as it was raised (form: see raiseOrder.js), in the order currency: each market at its final N
+ * and CPI (the bid's are kept as `bidN` / `bidCpi`), the bid's fees / discounts, the additional services, the order
+ * value and the devices.
  */
-const orderSnapshot = (bid, finalCpi) => {
+const orderSnapshot = (bid, form) => {
   const specs = specsFromBid(bid);
-  const priced = withFinalCpis(specs, finalCpi || defaultFinalCpis(specs));
-  const bidScope = scopeRows(specs);
-  const scope = scopeRows(priced).map((g, gi) => ({
+  const ordered = withOrderValues(specs, form);
+  const bidLines = orderLines(specs, form);
+  const pricing = orderPricing(specs, form);
+  let i = 0;
+  const scope = scopeRows(ordered).map((g) => ({
     ...g,
-    markets: g.markets.map((m, mi) => ({ ...m, bidCpi: bidScope[gi].markets[mi].cpi })),
+    markets: g.markets.map((m) => {
+      const line = bidLines[i++];
+      return { ...m, bidN: line.bidN, bidCpi: line.bidCpi };
+    }),
   }));
-  return { scope, services: quotedServices(specs), total: roundCents(specsTotal(priced)), device: specs.device };
+  return {
+    scope,
+    services: quotedServices(ordered),
+    devices: specs.devices,
+    currency: pricing.currency,
+    fxRate: pricing.rate,
+    total: pricing.value,
+    totalUsd: pricing.valueUsd,
+    bidTotal: pricing.bidValue,
+  };
 };
 
 // Bid email details an order carries to the Orders module.
@@ -101,7 +148,7 @@ const orderBidInfo = (bid) => ({
   subject: bid.subject,
   contactName: bid.contactName,
   contactEmail: bid.contactEmail,
-  segment: bid.segment,
+  segments: bid.segments,
   bidOwner: bid.assignedTo || '',
 });
 
@@ -120,20 +167,17 @@ const freshDb = () => {
     codeFor: () => uniqueBidCode(taken),
     nextProjectNumber,
   });
-  // Seeded orders give their GM and how far the final CPI moved from the bid CPI (cpiFactor).
+  // Seeded orders give their currency and how far the final CPI moved from the bid CPI (cpiFactor).
   seeded.orders.forEach((o) => {
     const bid = seeded.bids.find((b) => b.id === o.bidId);
-    const specs = specsFromBid(bid);
-    const factor = o.cpiFactor || 1;
+    const form = { ...blankOrderForm(), currency: o.currency, fxRate: o.fxRate };
+    if (o.cpiFactor !== 1) {
+      form.cpi = Object.fromEntries(orderLines(specsFromBid(bid), form).map((l) => [l.key, String(roundCents(l.bidCpi * o.cpiFactor))]));
+    }
     delete o.cpiFactor;
-    const finalCpi = Object.fromEntries(Object.entries(defaultFinalCpis(specs)).map(([k, v]) => [k, String(roundCents(Number(v) * factor))]));
-    const snapshot = orderSnapshot(bid, finalCpi);
-    Object.assign(o, snapshot, orderBidInfo(bid), {
-      bidTotal: roundCents(specsTotal(specs)),
-      gmAmount: roundCents((snapshot.total * o.gmPercent) / 100),
-    });
+    Object.assign(o, orderSnapshot(bid, form), orderBidInfo(bid));
   });
-  return { version: DB_VERSION, bids: seeded.bids, orders: seeded.orders, inbox: inboxSeed() };
+  return { version: DB_VERSION, bids: seeded.bids, orders: seeded.orders, inbox: inboxSeed(), replies: seeded.replies };
 };
 
 const loadDb = () => {
@@ -190,6 +234,13 @@ const findBid = (state, id) => {
   return bid;
 };
 
+// What each role may change (see data/users.js). A backend must check the signed-in user, not a name.
+const requireSales = (who) => {
+  const user = userByName(who);
+  if (!canEditBids(user)) throw new ApiError(SALES_READ_ONLY, { status: 403 });
+  return user;
+};
+
 const log = (bid, who, type, text) => {
   bid.log.push({ id: uuid(), at: new Date().toISOString(), who, type, text });
 };
@@ -203,41 +254,116 @@ const view = (state, bid) => {
 };
 
 // Row shape for the Bids Q table and CSV export.
-const summarize = (state, b) => ({
+const summarize = (state, b, who) => ({
   id: b.id,
   code: b.code,
   client: b.client,
   contactName: b.contactName,
   contactEmail: b.contactEmail,
   subject: b.subject,
-  segment: b.segment,
+  segments: b.segments,
   assignedTo: b.assignedTo,
   status: b.status,
   statusReason: b.statusReason,
   receivedAt: b.receivedAt,
   submittedAt: b.submittedAt,
   messages: b.thread.length,
+  unreadReplies: b.thread.filter((m) => isUnreadReply(m, who)).length,
   total: specsTotal(specsFromBid(b)),
   orderCount: ordersOf(state, b.id).length,
   projectIds: ordersOf(state, b.id).map((o) => o.projectId),
 });
 
+// ---------- client replies ----------
+
+const replyListeners = new Set();
+
+// Runs `fn` whenever client replies arrive or are opened. Returns the function that stops it.
+export const subscribeToReplies = (fn) => {
+  replyListeners.add(fn);
+  return () => replyListeners.delete(fn);
+};
+
+const repliesChanged = () => replyListeners.forEach((fn) => fn());
+
+// A client reply as notifications show it.
+const replyItem = (state, bid, message) => ({
+  id: message.id,
+  bidId: bid.id,
+  code: bid.code,
+  projectIds: ordersOf(state, bid.id).map((o) => o.projectId),
+  client: bid.client,
+  assignedTo: bid.assignedTo,
+  from: message.from.name,
+  snippet: replySnippet(message.body),
+  at: message.at,
+});
+
+// The bid an email belongs to: the one whose DXQ- ID, or the DXD- ID of one of its orders, is in the subject.
+const bidForSubject = (state, subject) => {
+  const refs = refsInSubject(subject);
+  return state.bids.find((b) => refs.includes(b.code) || ordersOf(state, b.id).some((o) => refs.includes(o.projectId)));
+};
+
+// Adds the client replies that have arrived to their bid's thread. Resolves with one replyItem per reply.
+const deliverReplies = (state, now = Date.now()) => {
+  const due = state.replies.filter((r) => new Date(r.dueAt).getTime() <= now);
+  if (!due.length) return [];
+  state.replies = state.replies.filter((r) => !due.includes(r));
+  return due.flatMap((r) => {
+    const bid = bidForSubject(state, r.message.subject);
+    if (!bid) return [];
+    const message = { ...r.message, id: uuid(), reply: true, readBy: [] };
+    bid.thread.push(message);
+    log(bid, 'Inbox sync', 'reply', `Client reply received from ${message.from.name}`);
+    return [replyItem(state, bid, message)];
+  });
+};
+
+// Demo only: the client answers a submitted quote once, by replying to it (so with its subject).
+const queueDemoReply = (state, bid, subject) => {
+  const pending = state.replies.some((r) => bidForSubject(state, r.message.subject) === bid);
+  if (pending || bid.thread.some((m) => m.reply)) return;
+  const dueAt = new Date(Date.now() + DEMO_REPLY_DELAY_MS).toISOString();
+  state.replies.push({
+    id: uuid(),
+    dueAt,
+    message: {
+      direction: 'in',
+      from: { name: bid.contactName, email: bid.contactEmail },
+      to: [BIDS_INBOX],
+      cc: [],
+      at: dueAt,
+      subject,
+      body: `${DEMO_REPLY}\n${bid.contactName}`,
+      attachments: [],
+    },
+  });
+};
+
+const markRead = (bid, who) => {
+  const unread = bid.thread.filter((m) => isUnreadReply(m, who));
+  unread.forEach((m) => m.readBy.push(who));
+  return unread.length;
+};
+
 // ---------- list / filters ----------
 
 const squash = (v) => String(v || '').toLowerCase().replace(/\s+/g, '');
 
-const matchesFilters = (b, f = {}) => {
+const matchesFilters = (state, b, f = {}) => {
   const day = toYmd(b.receivedAt);
   if (f.startDate && day < f.startDate) return false;
   if (f.endDate && day > f.endDate) return false;
   if (f.assignedTo) {
     if (f.assignedTo === UNASSIGNED ? b.assignedTo : b.assignedTo !== f.assignedTo) return false;
   }
-  if (f.segment && b.segment !== f.segment) return false;
+  if (f.segment && !b.segments.includes(f.segment)) return false;
   if (f.status && b.status !== f.status) return false;
   if (f.search && f.search.trim()) {
     const q = squash(f.search);
-    if (![b.code, b.client, b.subject, b.contactName, b.contactEmail].some((v) => squash(v).includes(q))) return false;
+    const fields = [b.code, b.client, b.subject, b.contactName, b.contactEmail, ...ordersOf(state, b.id).map((o) => o.projectId)];
+    if (!fields.some((v) => squash(v).includes(q))) return false;
   }
   return true;
 };
@@ -248,7 +374,7 @@ const inStage = (b, stage) => {
 };
 
 const sortedFiltered = (state, filters) =>
-  state.bids.filter((b) => matchesFilters(b, filters)).sort((a, b) => (a.receivedAt < b.receivedAt ? 1 : -1));
+  state.bids.filter((b) => matchesFilters(state, b, filters)).sort((a, b) => (a.receivedAt < b.receivedAt ? 1 : -1));
 
 // ---------- orders ----------
 
@@ -268,12 +394,15 @@ const orderRow = (state, o) => {
     subject: o.subject ?? bid?.subject ?? '',
     contactName: o.contactName ?? bid?.contactName ?? '',
     contactEmail: o.contactEmail ?? bid?.contactEmail ?? '',
-    segment: o.segment ?? bid?.segment ?? '',
+    segments: o.segments ?? bid?.segments ?? [],
     bidOwner: o.bidOwner ?? bid?.assignedTo ?? '',
     bidReceivedAt: bid?.receivedAt || null,
     bidExists: Boolean(bid),
     notes: o.notes || '',
     methodology: o.methodology || '',
+    currency: o.currency || BASE_CURRENCY,
+    documents: o.documents || [],
+    additionalMarkets: o.additionalMarkets || [],
     project: o.project || null,
     status: orderStatus(o),
     typeLabel: orderTypeLabel(o),
@@ -299,7 +428,7 @@ const matchesOrderFilters = (o, f = {}) => {
     if (f.pmName === UNASSIGNED ? o.pmName : o.pmName !== f.pmName) return false;
   }
   if (f.orderType && o.orderType !== f.orderType) return false;
-  if (f.status && o.status !== f.status) return false;
+  if (f.country && !orderCountryCodes(o).includes(f.country)) return false;
   if (f.search && f.search.trim()) {
     const q = squash(f.search);
     const fields = [
@@ -311,7 +440,7 @@ const matchesOrderFilters = (o, f = {}) => {
       o.contactEmail,
       o.methodology,
       o.project?.projectName,
-      ...o.marketSummary.flatMap((m) => [m.code, m.name]),
+      ...orderCountryCodes(o).flatMap((code) => [code, countryName(code)]),
       ...o.targeting.groups,
     ];
     if (!fields.some((v) => squash(v).includes(q))) return false;
@@ -348,7 +477,7 @@ const requireText = (value, message, field) => {
   if (!String(value || '').trim()) throw new ApiError(message, { field });
 };
 
-const newBid = (state, { client, contactName, contactEmail, subject, segment, assignedTo, receivedAt, thread }) => {
+const newBid = (state, { client, contactName, contactEmail, subject, segments, assignedTo, receivedAt, thread }) => {
   return {
     id: uuid(),
     code: uniqueBidCode(new Set(state.bids.map((b) => b.code))),
@@ -356,14 +485,14 @@ const newBid = (state, { client, contactName, contactEmail, subject, segment, as
     contactName,
     contactEmail,
     subject,
-    segment,
+    segments,
     assignedTo,
     status: BID_STATUS.IN_PROGRESS,
     statusReason: '',
     receivedAt,
     submittedAt: null,
     thread,
-    specs: emptySpecs(),
+    specs: emptySpecs(segments),
     log: [],
   };
 };
@@ -377,15 +506,77 @@ const setBidStatus = (bid, status, reason, who) => {
   if (before !== after) log(bid, who, 'status', `Status changed from ${before} to ${after}`);
 };
 
+const requireAssigned = (bid) => {
+  if (!bid.assignedTo) throw new ApiError('Assign the bid to a team member before raising an order.', { status: 409, field: 'assignedTo' });
+};
+
+// Document details stored on the order; the files themselves are in fileStore.js.
+const cleanDocuments = (documents) => {
+  const list = Array.isArray(documents) ? documents : [];
+  if (list.length > MAX_DOCUMENTS) throw new ApiError(`Up to ${MAX_DOCUMENTS} documents are allowed.`, { field: 'documents' });
+  if (list.some((d) => !DOCUMENT_TYPES.includes(d.type))) throw new ApiError('Choose what each document is.', { field: 'documents' });
+  return list.map(({ id, name, size, mime, type }) => ({ id, name, size, mime, type }));
+};
+
+// ---------- additional countries ----------
+
+const additionalMarketsOf = (order) => {
+  if (!order.additionalMarkets) order.additionalMarkets = [];
+  return order.additionalMarkets;
+};
+
+// Records a change of the order's additional countries on its timeline and on the bid's log, with both IDs.
+const logMarkets = (state, order, who, action, codes, source = MARKET_SOURCE.BIDDING) => {
+  order.history.push({ id: uuid(), type: 'markets', at: new Date().toISOString(), who, action, codes, source });
+  const bid = state.bids.find((b) => b.id === order.bidId);
+  if (!bid) return;
+  const names = codes.map(countryName).join(', ');
+  const where = source === MARKET_SOURCE.PROJECT ? 'in the project setup of' : 'on';
+  log(bid, who, 'order', `Additional countr${codes.length === 1 ? 'y' : 'ies'} ${action} ${where} ${order.projectId} (${order.bidCode}): ${names}`);
+};
+
+const applyProjectMarkets = (state, order, markets, who) => {
+  const original = new Set(originalCodes(order));
+  const inProject = new Map(markets.map((m) => [m.code, Number(m.n) || null]));
+  const list = additionalMarketsOf(order);
+  const removed = list.filter((m) => m.source === MARKET_SOURCE.PROJECT && !inProject.has(m.code)).map((m) => m.code);
+  const added = [...inProject.keys()].filter((code) => !original.has(code) && !list.some((m) => m.code === code));
+  const now = new Date().toISOString();
+  order.additionalMarkets = list.filter((m) => !removed.includes(m.code));
+  order.additionalMarkets.forEach((m) => {
+    m.inProject = inProject.has(m.code);
+    // A country that came from the project follows the project's quota.
+    if (m.inProject && m.source === MARKET_SOURCE.PROJECT) m.n = inProject.get(m.code);
+  });
+  added.forEach((code) =>
+    order.additionalMarkets.push({
+      id: uuid(),
+      code,
+      audience: '',
+      n: inProject.get(code),
+      cpi: null,
+      source: MARKET_SOURCE.PROJECT,
+      inProject: true,
+      addedAt: now,
+      addedBy: who,
+    }),
+  );
+  if (added.length || removed.length) startTracking(order);
+  if (added.length) logMarkets(state, order, who, 'added', added, MARKET_SOURCE.PROJECT);
+  if (removed.length) logMarkets(state, order, who, 'removed', removed, MARKET_SOURCE.PROJECT);
+  return { projectId: order.projectId, added, removed };
+};
+
 export const biddingApi = {
   // stageCounts are computed before the stage filter so every quick-filter pill can show its size.
-  list: ({ filters = {}, stage = '', page = 1, pageSize = 10 } = {}) =>
+  // `who` is the user the unread replies are counted for.
+  list: ({ filters = {}, stage = '', page = 1, pageSize = 10 } = {}, who) =>
     request((state) => {
       const all = sortedFiltered(state, filters);
       const stageCounts = Object.fromEntries(BID_STAGES.map((s) => [s.value, all.filter((b) => inStage(b, s.value)).length]));
       const rows = stage ? all.filter((b) => inStage(b, stage)) : all;
       const start = (page - 1) * pageSize;
-      return { items: rows.slice(start, start + pageSize).map((b) => summarize(state, b)), total: rows.length, stageCounts };
+      return { items: rows.slice(start, start + pageSize).map((b) => summarize(state, b, who)), total: rows.length, stageCounts };
     }),
 
   exportAll: ({ filters, stage = '' } = {}) =>
@@ -400,13 +591,15 @@ export const biddingApi = {
   // Logs a bid by hand, as if the email had just arrived at the sales inbox. The DataXing Sales DL is always in CC.
   create: (payload, who) =>
     mutate((state) => {
+      requireSales(who);
       requireText(payload.client, 'Client is required.', 'client');
       if (!isEmail(payload.contactEmail)) throw new ApiError('Enter a valid sender email.', { field: 'contactEmail' });
       const ccError = emailListError(payload.cc);
       if (ccError) throw new ApiError(ccError, { field: 'cc' });
       requireText(payload.subject, 'Subject is required.', 'subject');
       requireText(payload.body, 'Paste the client brief.', 'body');
-      if (!SEGMENTS.includes(payload.segment)) throw new ApiError('Choose a segment.', { field: 'segment' });
+      const segments = normalizeSegments(payload.segments);
+      if (!segments.length) throw new ApiError('Choose at least one segment.', { field: 'segments' });
       if (payload.assignedTo && !BID_OWNERS.includes(payload.assignedTo)) throw new ApiError('Unknown assignee.', { field: 'assignedTo' });
       const at = new Date().toISOString();
       const name = String(payload.contactName || '').trim() || payload.contactEmail.trim();
@@ -415,7 +608,7 @@ export const biddingApi = {
         contactName: name,
         contactEmail: payload.contactEmail.trim(),
         subject: payload.subject.trim(),
-        segment: payload.segment,
+        segments,
         assignedTo: payload.assignedTo || '',
         receivedAt: at,
         thread: [
@@ -438,13 +631,17 @@ export const biddingApi = {
       return view(state, bid);
     }),
 
-  // Simulates pulling new bid emails from the sales inbox. Resolves with the bids that were added.
+  // Simulates pulling new emails from the sales inbox: new bids, and client replies to existing ones.
+  // Resolves with { bids, replies } that were added.
   syncInbox: (who) =>
     mutate(
       (state) => {
+        requireSales(who);
+        const replies = deliverReplies(state);
+        if (replies.length) setTimeout(repliesChanged);
         const batch = state.inbox.splice(0, SYNC_BATCH);
         const now = Date.now();
-        return batch.map((email, i) => {
+        const bids = batch.map((email, i) => {
           const at = new Date(now - (batch.length - i) * 60000).toISOString();
           const message = { ...inboundMessage({ ...email, at }), id: uuid() };
           const bid = newBid(state, {
@@ -452,45 +649,90 @@ export const biddingApi = {
             contactName: message.from.name,
             contactEmail: message.from.email,
             subject: email.subject,
-            segment: email.segment,
+            segments: email.segments,
             assignedTo: '',
             receivedAt: at,
             thread: [message],
           });
           log(bid, who, 'received', `Bid email synced from ${BIDS_INBOX}`);
           state.bids.push(bid);
-          return summarize(state, bid);
+          return summarize(state, bid, who);
         });
+        return { bids, replies };
       },
       { min: 700, max: 1200 },
     ),
 
+  // Looks for client replies (called every REPLY_CHECK_SECONDS while the app is open). Resolves with the new ones.
+  checkInbox: () =>
+    request(
+      (state) => {
+        const replies = deliverReplies(state);
+        if (replies.length) {
+          persist();
+          repliesChanged();
+        }
+        return clone(replies);
+      },
+      { min: 50, max: 150 },
+    ),
+
+  // Client replies `who` has not opened yet, newest first.
+  unreadReplies: (who) =>
+    request(
+      (state) =>
+        clone(
+          state.bids
+            .flatMap((b) => b.thread.filter((m) => isUnreadReply(m, who)).map((m) => replyItem(state, b, m)))
+            .sort((a, b) => (a.at < b.at ? 1 : -1)),
+        ),
+      { min: 50, max: 150 },
+    ),
+
+  markThreadRead: (id, who) =>
+    mutate(
+      (state) => {
+        const bid = findBid(state, id);
+        if (markRead(bid, who)) setTimeout(repliesChanged);
+        return view(state, bid);
+      },
+      { min: 50, max: 150 },
+    ),
+
   assign: (id, owner, who) =>
     mutate((state) => {
+      const user = requireSales(who);
       const bid = findBid(state, id);
       const next = owner || '';
       if (next && !BID_OWNERS.includes(next)) throw new ApiError('Unknown assignee.');
       if (bid.assignedTo !== next) {
+        if (!canAssignBid(user, bid)) throw new ApiError(ASSIGNMENT_LOCKED, { status: 403 });
         bid.assignedTo = next;
         log(bid, who, 'assign', next ? `Assigned to ${next}` : 'Unassigned');
       }
       return view(state, bid);
     }),
 
-  // Segment from the Bid details card. Saved specs keep their values; suggested CPIs follow the new segment.
-  setSegment: (id, segment, who) =>
+  // Segments from the Bid details card: they apply to every target group, and suggested CPIs follow them.
+  setSegments: (id, list, who) =>
     mutate((state) => {
+      requireSales(who);
       const bid = findBid(state, id);
-      if (!SEGMENTS.includes(segment)) throw new ApiError('Choose a segment.', { field: 'segment' });
-      if (bid.segment !== segment) {
-        log(bid, who, 'specs', `Segment changed from ${bid.segment} to ${segment}`);
-        bid.segment = segment;
+      const segments = normalizeSegments(list);
+      if (!segments.length) throw new ApiError('Choose at least one segment.', { field: 'segments' });
+      if (bid.segments.join() !== segments.join()) {
+        log(bid, who, 'specs', `Segment changed from ${segmentLabel(bid.segments)} to ${segmentLabel(segments)}`);
       }
+      bid.segments = segments;
+      bid.specs.columns.forEach((c) => {
+        c.segments = [...segments];
+      });
       return view(state, bid);
     }),
 
   setStatus: (id, status, reason, who) =>
     mutate((state) => {
+      requireSales(who);
       const bid = findBid(state, id);
       if (!BID_STATUSES.includes(status)) throw new ApiError('Unknown status.');
       const why = String(reason || '').trim();
@@ -505,32 +747,27 @@ export const biddingApi = {
   // The rate card is assigned by the system: whatever rateCardId the client sends is ignored.
   saveSpecs: (id, specs, who) =>
     mutate((state) => {
+      requireSales(who);
       const bid = findBid(state, id);
       const rows = (Array.isArray(specs.rows) ? specs.rows : []).map(normalizeRow);
       const next = {
-        segment: specs.segment,
         rateCardId: bid.specs?.rateCardId || DEFAULT_RATE_CARD,
         include: { ...DEFAULT_INCLUDE, ...(specs.include || {}) },
         rows,
         columns: (Array.isArray(specs.columns) ? specs.columns : []).map((c) => normalizeColumn(c, rows)),
         fieldworkDays: String(specs.fieldworkDays ?? '').trim(),
-        device: normalizeDevice(specs.device),
+        devices: normalizeDevices(specs.devices),
         services: (Array.isArray(specs.services) ? specs.services : []).map(normalizeService).filter((sv) => !isBlankService(sv)),
       };
       const shapeError = specsShapeError(next);
       if (shapeError) throw new ApiError(shapeError);
       if (Object.keys(validateSpecs(next)).length) throw new ApiError('Some specs need attention.', { field: 'specs' });
-      if (bid.segment !== next.segment) log(bid, who, 'specs', `Segment changed from ${bid.segment} to ${next.segment}`);
-      bid.segment = next.segment;
-      bid.specs = {
-        rateCardId: next.rateCardId,
-        include: next.include,
-        rows: next.rows,
-        columns: next.columns,
-        fieldworkDays: next.fieldworkDays,
-        device: next.device,
-        services: next.services,
-      };
+      const segments = specsSegments(next);
+      if (bid.segments.join() !== segments.join()) {
+        log(bid, who, 'specs', `Segment changed from ${segmentLabel(bid.segments)} to ${segmentLabel(segments)}`);
+      }
+      bid.segments = segments;
+      bid.specs = next;
       const groups = next.columns.length;
       const markets = next.columns.reduce((sum, c) => sum + c.markets.length, 0);
       log(
@@ -545,17 +782,19 @@ export const biddingApi = {
   // Sends a reply / forward from the sales inbox. With markSubmitted the bid moves to Bid Submitted.
   // `message.html` is the editor's HTML body: the stored email keeps the full HTML document (`html`) and its
   // plain-text fallback (`body`), which a mail backend sends together as multipart/alternative.
-  // The subject is always rebuilt as "Re: <subject> || (DXQ-…)" ("Fwd:" for a forward), and DEFAULT_SALES_CC is
-  // always copied (once, and not when it is already in To).
+  // The subject is always rebuilt as "Re: <subject> || (DXQ-…)" ("Fwd:" for a forward), with the DXD- IDs once
+  // orders are raised, so the client's answers come back to this bid; `inReplyTo` keeps the email on the client's
+  // thread. DEFAULT_SALES_CC is always copied (once, and not when it is already in To).
   sendEmail: (id, message, { markSubmitted = false } = {}, who) =>
     mutate(
       (state) => {
+        requireSales(who);
         const bid = findBid(state, id);
         const toError = emailListError(message.to, { required: true });
         if (toError) throw new ApiError(toError, { field: 'to' });
         const ccError = emailListError(message.cc);
         if (ccError) throw new ApiError(ccError, { field: 'cc' });
-        const subject = buildQuoteSubject(message.subject, bid, { forward: message.mode === 'forward' });
+        const subject = buildQuoteSubject(message.subject, view(state, bid), { forward: message.mode === 'forward' });
         if (!subject) throw new ApiError('Subject is required.', { field: 'subject' });
         const content = buildEmailContent(String(message.html ?? ''), subject);
         if (!content.text) throw new ApiError('Write a message before sending.', { field: 'body' });
@@ -563,6 +802,8 @@ export const biddingApi = {
           throw new ApiError('This bid is already Ordered.', { status: 409 });
         }
         const to = parseEmailList(message.to);
+        const inReplyTo = bid.thread.filter((m) => m.direction === 'in').pop()?.id || null;
+        if (markRead(bid, who)) setTimeout(repliesChanged);
         bid.thread.push({
           id: uuid(),
           direction: 'out',
@@ -575,9 +816,13 @@ export const biddingApi = {
           html: content.html,
           attachments: [],
           sentBy: who,
+          inReplyTo,
         });
         log(bid, who, 'email', `${message.mode === 'forward' ? 'Email forwarded' : 'Reply sent'} to ${to.join(', ')}`);
-        if (markSubmitted) setBidStatus(bid, BID_STATUS.SUBMITTED, '', who);
+        if (markSubmitted) {
+          setBidStatus(bid, BID_STATUS.SUBMITTED, '', who);
+          queueDemoReply(state, bid, subject);
+        }
         return view(state, bid);
       },
       { min: 600, max: 1000 },
@@ -596,13 +841,15 @@ export const biddingApi = {
 
   // Orders page. stageCounts and stats cover every order matching the filters (before the stage pill),
   // so the pills show their sizes and the summary shows the PM team's responsiveness for that selection.
+  // stats.lastDay (orders raised in the last 24 hours) always covers the whole marketplace, whatever the filters.
   listOrderPage: ({ filters = {}, stage = '', page = 1, pageSize = 10 } = {}) =>
     request((state) => {
       const all = filteredOrders(state, filters);
       const stageCounts = Object.fromEntries(ORDER_STAGES.map((s) => [s.value, all.filter((o) => inOrderStage(o, s.value)).length]));
       const rows = all.filter((o) => inOrderStage(o, stage));
       const start = (page - 1) * pageSize;
-      return { items: rows.slice(start, start + pageSize), total: rows.length, stageCounts, stats: orderStats(all) };
+      const stats = { ...orderStats(all), lastDay: lastDayOrders(state.orders) };
+      return { items: rows.slice(start, start + pageSize), total: rows.length, stageCounts, stats };
     }),
 
   exportOrders: ({ filters, stage = '' } = {}) => request((state) => filteredOrders(state, filters).filter((o) => inOrderStage(o, stage))),
@@ -611,6 +858,7 @@ export const biddingApi = {
 
   setOrderNotes: (orderId, notes, who) =>
     mutate((state) => {
+      if (!canEditPmNotes(userByName(who))) throw new ApiError(PM_NOTES_LOCKED, { status: 403 });
       const order = findOrder(state, orderId);
       const text = String(notes || '').trim();
       if (text !== (order.notes || '')) {
@@ -624,11 +872,13 @@ export const biddingApi = {
     }),
 
   // Orders below MIN_ORDER_VALUE_USD need approval before they can be raised. The request is made for the order
-  // value at the Final CPIs entered so far; an approval covers orders of that value or more. A backend should only
-  // let the named approver decide (the demo has a single user, who can act as the approver).
+  // value (in USD) at the final N and CPIs entered so far; an approval covers orders of that value or more.
+  // Only a Manager / TL can record the approver's decision.
   requestOrderApproval: (id, { amount, approver, reason }, who) =>
     mutate((state) => {
+      requireSales(who);
       const bid = findBid(state, id);
+      requireAssigned(bid);
       const value = roundCents(Number(amount));
       if (!Number.isFinite(value) || value < 0) throw new ApiError('Enter the order value to approve.', { field: 'amount' });
       if (value >= MIN_ORDER_VALUE_USD) throw new ApiError(`Orders of ${formatUsd(MIN_ORDER_VALUE_USD)} or more do not need approval.`);
@@ -651,6 +901,7 @@ export const biddingApi = {
 
   decideOrderApproval: (id, { approve, note = '' }, who) =>
     mutate((state) => {
+      if (!canApproveOrders(userByName(who))) throw new ApiError('Only a Manager / TL can approve or reject the request.', { status: 403 });
       const bid = findBid(state, id);
       const approval = bid.orderApproval;
       if (!approval || approval.status !== 'pending') throw new ApiError('There is no approval request waiting for a decision.', { status: 409 });
@@ -669,6 +920,7 @@ export const biddingApi = {
 
   withdrawOrderApproval: (id, who) =>
     mutate((state) => {
+      requireSales(who);
       const bid = findBid(state, id);
       if (bid.orderApproval) {
         log(bid, who, 'order', `Approval request for ${formatUsd(bid.orderApproval.amount)} withdrawn`);
@@ -678,33 +930,35 @@ export const biddingApi = {
     }),
 
   // Hands the bid over to the PM team: generates the order's DXD project ID automatically and marks the bid Ordered.
-  // The order is priced at the Final CPI of each market (form: see raiseOrder.js) and records the GM. Below the
-  // minimum order value it needs an approved request first, which the order then keeps.
-  // Orders start unassigned; the PM team picks them up from the queue.
+  // Only an assigned bid can be ordered. The order takes the methodology, currency, final N and CPI of each market
+  // and the documents from `form` (see raiseOrder.js). Below the minimum order value it needs an approved request
+  // first, which the order then keeps. Orders start unassigned; the PM team picks them up from the queue.
   raiseOrder: (id, form = {}, who) =>
     mutate(
       (state) => {
+        requireSales(who);
         const bid = findBid(state, id);
+        requireAssigned(bid);
         const specs = specsFromBid(bid);
         if (!specs.columns.length || Object.keys(validateSpecs(specs, { complete: true })).length) {
           throw new ApiError('Complete LOI, IR, markets, and N and CPI for each market on the Specs tab first.', { status: 422 });
         }
-        const errors = validateOrderForm(specs, form);
-        ['orderType', 'methodology', 'gm'].forEach((field) => {
+        const input = { ...blankOrderForm(), ...form };
+        const errors = validateOrderForm(specs, input);
+        ['orderType', 'methodology', 'currency', 'currencyOther', 'fxRate'].forEach((field) => {
           if (errors[field]) throw new ApiError(errors[field], { field });
         });
-        if (Object.keys(errors).length) throw new ApiError('Enter a final CPI above 0 for every market.', { field: 'finalCpi' });
+        if (Object.keys(errors).length) throw new ApiError('Enter a valid N and final CPI for every market.', { field: 'lines' });
 
-        const finalCpi = Object.fromEntries(Object.keys(defaultFinalCpis(specs)).map((k) => [k, String(Number(form.finalCpi[k]))]));
-        const pricing = orderPricing(specs, { finalCpi, gm: form.gm });
+        const pricing = orderPricing(specs, input);
         const approval = bid.orderApproval || null;
-        const check = approvalState(approval, pricing.value);
+        const check = approvalState(approval, pricing.valueUsd);
         const min = formatUsd(MIN_ORDER_VALUE_USD);
         const blocked = {
-          none: `Orders below ${min} need approval. Request approval for ${formatUsd(pricing.value)} first.`,
+          none: `Orders below ${min} need approval. Request approval for ${formatUsd(pricing.valueUsd)} first.`,
           pending: `The approval request is still waiting for ${approval?.approver}.`,
-          rejected: `${approval?.approver} rejected the approval request. Request approval again or change the final CPIs.`,
-          outdated: `The approval covers orders of ${formatUsd(approval?.amount)} or more; this order is ${formatUsd(pricing.value)}. Request approval again.`,
+          rejected: `${approval?.approver} rejected the approval request. Request approval again or change the final N or CPIs.`,
+          outdated: `The approval covers orders of ${formatUsd(approval?.amount)} or more; this order is ${formatUsd(pricing.valueUsd)}. Request approval again.`,
         }[check];
         if (blocked) throw new ApiError(blocked, { status: 422, field: 'approval' });
 
@@ -718,14 +972,14 @@ export const biddingApi = {
           bidCode: bid.code,
           client: bid.client,
           ...orderBidInfo(bid),
-          orderType: form.orderType,
-          methodology: form.orderType === ORDER_TYPE_OTHERS ? String(form.methodology).trim() : '',
-          gmPercent: pricing.gmPercent,
-          gmAmount: pricing.gmAmount,
-          bidTotal: pricing.bidValue,
+          orderType: input.orderType,
+          methodology: input.orderType === ORDER_TYPE_OTHERS ? String(input.methodology).trim() : '',
           approval: check === 'approved' ? clone(approval) : null,
           pmName: '',
-          notes: String(form.notes || '').trim(),
+          notes: String(input.notes || '').trim(),
+          documents: cleanDocuments(input.documents),
+          additionalMarkets: [],
+          emails: [],
           receivedAt: now,
           assignedAt: null,
           firstAssignedAt: null,
@@ -733,7 +987,7 @@ export const biddingApi = {
           raisedBy: who,
           project: null,
           history: [{ id: uuid(), type: 'created', at: now, who }],
-          ...orderSnapshot(bid, finalCpi),
+          ...orderSnapshot(bid, input),
         };
         state.orders.push(order);
         // A request belongs to the order it was made for: the next order starts without one.
@@ -742,7 +996,7 @@ export const biddingApi = {
           bid,
           who,
           'order',
-          `Order ${order.projectId} raised (${orderTypeLabel(order)}, ${formatUsd(order.total)}, GM ${order.gmPercent}%) and sent to the PM queue`,
+          `Order ${order.projectId} raised (${orderTypeLabel(order)}, ${formatMoney(order.total, order.currency)}) and sent to the PM queue`,
         );
         setBidStatus(bid, BID_STATUS.ORDERED, '', who);
         return { bid: view(state, bid), order: orderRow(state, order) };
@@ -750,22 +1004,86 @@ export const biddingApi = {
       { min: 600, max: 1000 },
     ),
 
+  // Adds or changes (data.id) a country added to the study after the order was raised. It is recorded on the order
+  // next to its original scope, which never changes. `cpi` is optional, in the order currency.
+  saveAdditionalMarket: (orderId, data, who) =>
+    mutate((state) => {
+      requireSales(who);
+      const order = findOrder(state, orderId);
+      const list = additionalMarketsOf(order);
+      const { id, code, audience = '' } = data;
+      if (!COUNTRIES.some((c) => c.code === code)) throw new ApiError('Choose a country.', { field: 'code' });
+      if (originalCodes(order).includes(code)) {
+        throw new ApiError(`${countryName(code)} is already in the original specs of ${order.projectId}.`, { status: 409, field: 'code' });
+      }
+      if (list.some((m) => m.code === code && m.id !== id)) {
+        throw new ApiError(`${countryName(code)} was already added to ${order.projectId}.`, { status: 409, field: 'code' });
+      }
+      const n = Number(data.n);
+      if (!Number.isInteger(n) || n < 1 || n > 100000) throw new ApiError('Whole number, 1–100,000', { field: 'n' });
+      const rawCpi = String(data.cpi ?? '').trim();
+      const cpi = rawCpi ? Number(rawCpi) : null;
+      if (cpi !== null && !(cpi > 0)) throw new ApiError('Must be more than 0', { field: 'cpi' });
+
+      const existing = id && list.find((m) => m.id === id);
+      if (id && !existing) throw new ApiError('This country was removed. Reload the order.', { status: 404 });
+      startTracking(order);
+      if (existing) Object.assign(existing, { code, audience, n, cpi });
+      else {
+        list.push({ id: uuid(), code, audience, n, cpi, source: MARKET_SOURCE.BIDDING, inProject: false, addedAt: new Date().toISOString(), addedBy: who });
+      }
+      logMarkets(state, order, who, existing ? 'updated' : 'added', [code]);
+      return orderRow(state, order);
+    }),
+
+  removeAdditionalMarket: (orderId, marketId, who) =>
+    mutate((state) => {
+      requireSales(who);
+      const order = findOrder(state, orderId);
+      const market = additionalMarketsOf(order).find((m) => m.id === marketId);
+      if (!market) throw new ApiError('This country was already removed.', { status: 404 });
+      if (market.inProject) {
+        throw new ApiError(`${countryName(market.code)} is a market of project ${order.project.projectId}. Remove it from the project first.`, { status: 409 });
+      }
+      startTracking(order);
+      order.additionalMarkets = order.additionalMarkets.filter((m) => m.id !== marketId);
+      logMarkets(state, order, who, 'removed', [market.code]);
+      return orderRow(state, order);
+    }),
+
+  // Called when a survey project is saved: markets the PM added to (or removed from) it are mapped to its order.
+  // `markets` = [{ code, n }]. Resolves with { projectId, added, removed } (country codes), or null when the
+  // project was not created from an order.
+  syncProjectMarkets: (surveyId, markets, who) =>
+    mutate(
+      (state) => {
+        const order = state.orders.find((o) => o.project?.surveyId === surveyId);
+        return order ? applyProjectMarkets(state, order, markets, who) : null;
+      },
+      { min: 50, max: 150 },
+    ),
+
   // Records the survey project the PM created from the order (Surveys > Create Survey, prefilled from the order).
-  linkOrderProject: (orderId, { surveyId, projectId, projectName } = {}, who) =>
+  // One project per order. `markets` = [{ code, n }] of the project.
+  linkOrderProject: (orderId, { surveyId, projectId, projectName, markets = [] } = {}, who) =>
     mutate((state) => {
       const order = findOrder(state, orderId);
       requireText(surveyId, 'The survey is missing.');
+      if (order.project) throw new ApiError(`Project ${order.project.projectId} was already created from this order.`, { status: 409 });
       startTracking(order);
       const now = new Date().toISOString();
       order.project = { surveyId, projectId, projectName, createdAt: now, createdBy: who };
       order.history.push({ id: uuid(), type: 'project', at: now, who, projectId, projectName });
       const bid = state.bids.find((b) => b.id === order.bidId);
       if (bid) log(bid, who, 'order', `Project ${projectId} (${projectName}) created from order ${order.projectId}`);
+      applyProjectMarkets(state, order, markets, who);
       return orderRow(state, order);
     }),
 
   // Assigns (or unassigns, with an empty pmName) an order. Every change is added to the order's history;
   // the first assignment also records how long after the order was generated it happened (time to assign).
+  // The PM gets an email with the order's details. The mock only records it on the order (order.emails); a backend
+  // sends it from here.
   assignOrder: (orderId, pmName, who) =>
     mutate((state) => {
       const order = findOrder(state, orderId);
@@ -783,6 +1101,11 @@ export const biddingApi = {
         }
         const type = !pmName ? 'unassigned' : previous ? 'reassigned' : 'assigned';
         order.history.push({ id: uuid(), type, at: now, who, pmName, from: previous });
+        if (pmName) {
+          const email = assignmentEmail(order, { name: pmName, email: pmEmail(pmName) }, who);
+          order.emails = [...(order.emails || []), { id: uuid(), at: now, pmName, ...email }];
+          order.history.push({ id: uuid(), type: 'email', at: now, who, pmName, to: email.to });
+        }
         const bid = state.bids.find((b) => b.id === order.bidId);
         if (bid) {
           let text = `Order ${order.projectId} unassigned`;

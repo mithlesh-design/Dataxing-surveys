@@ -5,6 +5,7 @@ import { biddingApi } from '../api/biddingApi';
 import { BID_STATUS, BID_STATUSES, STATUS_REASONS, needsReason } from '../constants';
 import { bidPath } from '../paths';
 import { useApp } from '../../context/AppContext';
+import { SALES_READ_ONLY, canEditBids } from '../../data/users';
 import { ButtonSpinner } from '../../components/ui/States';
 
 const OTHER = '__other';
@@ -125,6 +126,7 @@ export default function BidStatusSelect({ bid, onChanged, label, className = '',
   const [saving, setSaving] = useState(false);
   const [pending, setPending] = useState(null);
   const selectRef = useRef(null);
+  const readOnly = !canEditBids(currentUser);
 
   const save = async (status, reason = '') => {
     setSaving(true);
@@ -169,7 +171,8 @@ export default function BidStatusSelect({ bid, onChanged, label, className = '',
     <button
       type="button"
       className={reasonStyle === 'badge' ? 'badge badge-light dx-bid-reason-badge dx-bid-reason-btn' : 'dx-bid-reason-text'}
-      title="Change reason"
+      title={readOnly ? SALES_READ_ONLY : 'Change reason'}
+      disabled={readOnly}
       onClick={() => setPending(bid.status)}
     >
       {bid.statusReason}
@@ -177,14 +180,14 @@ export default function BidStatusSelect({ bid, onChanged, label, className = '',
   ) : null;
 
   return (
-    <div className={`dx-status-cell ${className}`}>
+    <div className={`dx-status-cell ${className}`} title={readOnly ? SALES_READ_ONLY : undefined}>
       {label ? <span className="dx-status-label">{label}</span> : null}
       <select
         ref={selectRef}
         className="form-control form-control-sm dx-status-select"
         value={pending || bid.status}
         onChange={change}
-        disabled={saving}
+        disabled={saving || readOnly}
         aria-label={`Status of ${bid.code}`}
       >
         {BID_STATUSES.map((s) => (

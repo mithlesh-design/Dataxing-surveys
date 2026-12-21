@@ -2,20 +2,24 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useOutletContext } from 'react-router-dom';
 import { ErrorState, Spinner } from '../../components/ui/States';
 import { countryName } from '../../data/constants';
+import { SALES_READ_ONLY } from '../../data/users';
 import { biddingApi } from '../api/biddingApi';
+import AdditionalMarkets from '../components/AdditionalMarkets';
+import AssigneeSelect from '../components/AssigneeSelect';
+import { SegmentTags } from '../components/BidBits';
 import OrderQueue from '../components/OrderQueue';
 import RaiseOrderForm from '../components/RaiseOrderForm';
-import { PM_INBOX, deviceOption } from '../constants';
+import { PM_INBOX, devicesLabel, segmentLabel } from '../constants';
 import { ORDERS_PATH } from '../../orders/paths';
-import { formatUsd } from '../format';
-import { isComplete, quotedServices, scopeRows, signedUsd, specsTotal } from '../specs';
+import { formatUsd, signedMoney } from '../format';
+import { isComplete, quotedServices, scopeRows, specsTotal } from '../specs';
 
 const show = (v, suffix = '') => (Number.isFinite(v) ? `${v.toLocaleString('en-US')}${suffix}` : '—');
 
-// Tab 3: confirm the approved scope, raise the order to the PM team (order type, Final CPI, GM, minimum order
-// approval) and see the PM order queue.
+// Tab 3: confirm the approved scope, raise the order to the PM team (only once the bid is assigned), record
+// countries added to the study later, and see the PM order queue.
 export default function BidProjectTab() {
-  const { bid, setBid, reload, basePath, savedSpecs, specsDirty } = useOutletContext();
+  const { bid, setBid, canEdit, reload, basePath, savedSpecs, specsDirty } = useOutletContext();
   const location = useLocation();
   const [queue, setQueue] = useState({ loading: true, error: '', orders: [] });
   const [highlightId, setHighlightId] = useState(null);
@@ -39,10 +43,10 @@ export default function BidProjectTab() {
   useEffect(() => {
     if (!location.state?.focusOrder || !formRef.current) return;
     formRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    formRef.current.querySelector('input, select')?.focus({ preventScroll: true });
+    formRef.current.querySelector('select:enabled')?.focus({ preventScroll: true });
   }, [location.state]);
 
-  // A reassigned order of this bid also adds to its activity log, so refresh the bid too.
+  // A change to an order of this bid (its PM, its additional countries) also shows on the bid, so refresh both.
   const onOrderChanged = (order) => {
     loadQueue(true);
     if (order.bidId === bid.id) reload();
@@ -52,7 +56,6 @@ export default function BidProjectTab() {
   const complete = isComplete(savedSpecs);
   const services = quotedServices(savedSpecs);
   const total = specsTotal(savedSpecs);
-  const blocked = !complete || specsDirty;
 
   const raised = (saved, order) => {
     setBid(saved);
@@ -61,16 +64,33 @@ export default function BidProjectTab() {
   };
 
   let blockedNote = null;
-  if (specsDirty) {
+  let blockedReason = '';
+  if (!canEdit) {
+    blockedReason = SALES_READ_ONLY;
+    blockedNote = <div className="alert alert-secondary py-2 small">{SALES_READ_ONLY}</div>;
+  } else if (!bid.assignedTo) {
+    blockedReason = 'Assign the bid first';
+    blockedNote = (
+      <div className="alert alert-warning py-2 small">
+        <label htmlFor="order-assign" className="mb-1">
+          <strong>Assign this bid to a team member first.</strong> Orders can only be raised from an assigned bid.
+        </label>
+        <AssigneeSelect id="order-assign" bid={bid} onChanged={setBid} />
+      </div>
+    );
+  } else if (specsDirty) {
+    blockedReason = 'Save the specs first';
     blockedNote = (
       <div className="alert alert-warning py-2 small">
         Specs have unsaved changes. <Link to={`${basePath}/specs`}>Save them on the Specs tab</Link>; the order uses the saved specs.
       </div>
     );
   } else if (!complete) {
+    blockedReason = 'Complete the specs first';
     blockedNote = (
       <div className="alert alert-warning py-2 small">
-        Every target group needs LOI, IR, at least one market, and N and CPI for each market. Complete them on the{' '}
+        Every target group needs LOI, IR, at least one market, and N and CPI for each market (adding up to the overall N, if there is one).
+        Complete them on the{' '}
         <Link to={`${basePath}/specs`}>Specs tab</Link> before raising an order.
       </div>
     );
@@ -85,11 +105,11 @@ export default function BidProjectTab() {
               <div className="d-flex justify-content-between align-items-center mb-2">
                 <h6 className="dx-section-title mb-0">Approved bid scope</h6>
                 <Link to={`${basePath}/specs`} className="btn btn-link btn-sm p-0">
-                  Edit specs
+                  {canEdit ? 'Edit specs' : 'View specs'}
                 </Link>
               </div>
               <p className="small text-muted mb-2">
-                Device compatibility: <strong className="text-body">{deviceOption(savedSpecs.device).label}</strong>
+                Device compatibility: <strong className="text-body">{devicesLabel(savedSpecs.devices)}</strong>
               </p>
               <div className="table-responsive">
                 <table className="table table-sm table-bordered dx-table mb-0">
@@ -120,8 +140,10 @@ export default function BidProjectTab() {
                         g.markets.map((m, i) => (
                           <tr key={m.code}>
                             {i === 0 ? (
-                              <td rowSpan={g.markets.length} className="font-weight-bold">
-                                {g.label || '—'}
+                              <td rowSpan={g.markets.length}>
+                                <strong>{g.label || '—'}</strong>
+                                <SegmentTags segments={g.segments} className="d-block" />
+                                {g.overallN ? <div className="dx-bid-subnote">Overall N {show(g.overallN)}</div> : null}
                               </td>
                             ) : null}
                             <td title={countryName(m.code)}>{m.code}</td>
@@ -143,7 +165,7 @@ export default function BidProjectTab() {
                       {g.adjustments.map((a, i) => (
                         <tr key={`adj-${i}`} className="dx-bid-scope-extra">
                           <td colSpan={6}>{a.label}</td>
-                          <td className="text-right">{signedUsd(a.amount)}</td>
+                          <td className="text-right">{signedMoney(a.amount)}</td>
                         </tr>
                       ))}
                       {g.adjustments.length ? (
@@ -179,7 +201,7 @@ export default function BidProjectTab() {
                   ) : null}
                   <tfoot>
                     <tr className="dx-total-row">
-                      <td colSpan={6}>Total bid value ({savedSpecs.segment})</td>
+                      <td colSpan={6}>Total bid value ({segmentLabel(bid.segments)})</td>
                       <td className="text-right">{formatUsd(total)}</td>
                     </tr>
                   </tfoot>
@@ -193,14 +215,30 @@ export default function BidProjectTab() {
           <RaiseOrderForm
             bid={bid}
             specs={savedSpecs}
-            blocked={blocked}
+            blocked={Boolean(blockedReason)}
             blockedNote={blockedNote}
+            blockedReason={blockedReason}
             formRef={formRef}
             onRaised={raised}
             onBidChange={setBid}
           />
         </div>
       </div>
+
+      {bid.orders.length ? (
+        <div className="card dx-inner-card mb-4">
+          <div className="card-body">
+            <h6 className="dx-section-title">Additional countries</h6>
+            <p className="small text-muted">
+              Countries added to the study after the order was raised. They are kept apart from the original specs, and a market the PM adds in the
+              project setup shows up here too.
+            </p>
+            {bid.orders.map((o) => (
+              <AdditionalMarkets key={o.id} order={o} editable={canEdit} onChanged={onOrderChanged} />
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       <div className="card dx-inner-card mb-4">
         <div className="card-body">
@@ -217,7 +255,7 @@ export default function BidProjectTab() {
           ) : null}
           {queue.loading && !queue.orders.length ? <Spinner label="Loading orders" /> : null}
           {!queue.loading && (!queue.error || queue.orders.length) ? (
-            <OrderQueue orders={queue.orders} currentBidId={bid.id} highlightId={highlightId} onChanged={onOrderChanged} />
+            <OrderQueue orders={queue.orders} currentBidId={bid.id} highlightId={highlightId} readOnly={!canEdit} onChanged={onOrderChanged} />
           ) : null}
         </div>
       </div>

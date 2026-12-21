@@ -1,4 +1,4 @@
-import { BID_CODE_DIGITS, BID_CODE_PREFIX, BID_STATUS, BID_TAT_HOURS, DEFAULT_SALES_CC } from './constants';
+import { BASE_CURRENCY, BID_CODE_DIGITS, BID_CODE_PREFIX, BID_STATUS, BID_TAT_HOURS, CURRENCY_SYMBOLS, DEFAULT_SALES_CC } from './constants';
 
 // A random Bid ID such as "DXQ-48213". The API retries until the ID is not used by another bid.
 export const randomBidCode = () => {
@@ -6,8 +6,16 @@ export const randomBidCode = () => {
   return `${BID_CODE_PREFIX}${min + Math.floor(Math.random() * 9 * min)}`;
 };
 
-export const formatUsd = (value) =>
-  `$${(Number.isFinite(value) ? value : 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+// "$" for USD, "₹" for INR ... and "AED " for a currency without a symbol here.
+export const currencyPrefix = (currency = BASE_CURRENCY) => CURRENCY_SYMBOLS[currency] || (currency ? `${currency} ` : '');
+
+export const formatMoney = (value, currency = BASE_CURRENCY) =>
+  `${currencyPrefix(currency)}${(Number.isFinite(value) ? value : 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+export const formatUsd = (value) => formatMoney(value, BASE_CURRENCY);
+
+// "+$20.00" / "-$20.00"
+export const signedMoney = (amount, currency = BASE_CURRENCY) => `${amount < 0 ? '-' : '+'}${formatMoney(Math.abs(amount), currency)}`;
 
 export const formatDuration = (ms) => {
   const mins = Math.max(0, Math.round(ms / 60000));

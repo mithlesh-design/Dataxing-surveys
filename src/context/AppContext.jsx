@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import Modal from '../components/ui/Modal';
 import Icon from '../components/Icons';
-import { CURRENT_USER } from '../data/constants';
+import { USERS, userByName } from '../data/users';
 
 const AppContext = createContext(null);
 
@@ -25,6 +25,7 @@ const TOAST_ICON = { success: 'check', error: 'error', info: 'info', warning: 'e
 export function AppProvider({ children }) {
   const [headerCountry, setHeaderCountryState] = useState(() => readPref('dx-header-country', ''));
   const [language, setLanguageState] = useState(() => readPref('dx-language', 'en'));
+  const [userName, setUserName] = useState(() => readPref('dx-demo-user', USERS[0].name));
   const [toasts, setToasts] = useState([]);
   const [confirmState, setConfirmState] = useState(null);
   const toastSeq = useRef(0);
@@ -36,6 +37,13 @@ export function AppProvider({ children }) {
   const setLanguage = useCallback((value) => {
     setLanguageState(value);
     writePref('dx-language', value);
+  }, []);
+
+  // There is no login yet: the profile menu switches between the demo users of data/users.js.
+  const currentUser = userByName(userName) || USERS[0];
+  const switchUser = useCallback((name) => {
+    setUserName(name);
+    writePref('dx-demo-user', name);
   }, []);
 
   const dismissToast = useCallback((id) => setToasts((list) => list.filter((t) => t.id !== id)), []);
@@ -72,8 +80,8 @@ export function AppProvider({ children }) {
   };
 
   const value = useMemo(
-    () => ({ headerCountry, setHeaderCountry, language, setLanguage, toast, confirm, currentUser: CURRENT_USER }),
-    [headerCountry, setHeaderCountry, language, setLanguage, toast, confirm],
+    () => ({ headerCountry, setHeaderCountry, language, setLanguage, toast, confirm, currentUser, switchUser }),
+    [headerCountry, setHeaderCountry, language, setLanguage, toast, confirm, currentUser, switchUser],
   );
 
   return (

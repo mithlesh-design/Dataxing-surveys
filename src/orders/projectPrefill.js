@@ -2,15 +2,8 @@
 // copy from the order. Every field stays editable in the form.
 import { emptyForm, formChild } from '../components/surveys/form/formState';
 import { PROJECT_ID_PREFIX } from '../data/constants';
+import { ALL_DEVICES } from '../bidding/constants';
 import { orderMarkets } from '../bidding/orders';
-
-// Survey "Devices" for the order's device compatibility.
-const DEVICES = {
-  agnostic: { mobile: true, desktop: true, tablet: true },
-  desktop: { mobile: false, desktop: true, tablet: false },
-  tablet: { mobile: false, desktop: false, tablet: true },
-  mobile: { mobile: true, desktop: false, tablet: false },
-};
 
 const PROJECT_NAME_MAX = 60;
 
@@ -29,13 +22,18 @@ const weighted = (lines, value) => {
 };
 
 /**
- * The order's survey values: Project ID (the order's DXD), PM, client, IR, LOI, CPI (final, USD), devices and
- * markets with their N as the client quota. With several target groups or markets the survey's single IR / CPI is
- * the N-weighted average and LOI the longest (`blended` says so).
+ * The order's survey values: Project ID (the order's DXD), PM, client, IR, LOI, final CPI and currency, devices and
+ * markets (with the additional countries) with their final N as the client quota. With several target groups or
+ * markets the survey's single IR / CPI is the N-weighted average and LOI the longest (`blended` says so).
  */
 export const orderSurveyValues = (order) => {
   const groups = order.scope || [];
-  const lines = groups.flatMap((g) => (g.markets || []).map((m) => ({ n: m.n, cpi: m.cpi, ir: g.ir })));
+  const devices = order.devices?.length ? order.devices : ALL_DEVICES;
+  const added = order.additionalMarkets || [];
+  const lines = [
+    ...groups.flatMap((g) => (g.markets || []).map((m) => ({ n: m.n, cpi: m.cpi, ir: g.ir }))),
+    ...added.map((m) => ({ n: m.n, cpi: m.cpi })),
+  ];
   const lois = groups.map((g) => g.loi).filter(Number.isFinite);
   const cpi = weighted(lines, (l) => l.cpi);
   const ir = weighted(lines, (l) => l.ir);
@@ -48,9 +46,10 @@ export const orderSurveyValues = (order) => {
     ir: ir === null ? '' : String(round(ir, 1)),
     loi: lois.length ? String(Math.ceil(Math.max(...lois))) : '',
     cpi: cpi === null ? '' : String(round(cpi, 2)),
-    currency: 'USD',
-    devices: DEVICES[order.device] || DEVICES.agnostic,
-    markets: orderMarkets(order),
+    // The survey form takes a 3-letter code; another currency text is left for the PM to enter.
+    currency: /^[A-Z]{3}$/.test(order.currency) ? order.currency : '',
+    devices: Object.fromEntries(ALL_DEVICES.map((d) => [d, devices.includes(d)])),
+    markets: [...orderMarkets(order), ...added.map((m) => ({ code: m.code, n: m.n }))],
     blended: cpis.size > 1 || irs.size > 1 || new Set(lois).size > 1,
   };
 };

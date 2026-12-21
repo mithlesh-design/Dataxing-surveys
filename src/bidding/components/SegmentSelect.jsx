@@ -1,20 +1,39 @@
 import { useState } from 'react';
 import { biddingApi } from '../api/biddingApi';
-import { SEGMENTS } from '../constants';
+import { segmentLabel } from '../constants';
 import { useApp } from '../../context/AppContext';
+import { canEditBids } from '../../data/users';
+import SegmentChecks from './SegmentChecks';
 
-// Inline "Segment" dropdown for the bid info card. Saves as soon as it changes, like AssigneeSelect.
-export default function SegmentSelect({ bid, onChanged, className = '', id }) {
-  const { toast, currentUser } = useApp();
+// "Segment" check boxes of the bid info card. Saves as soon as it changes, like AssigneeSelect, for every target
+// group of the bid (the Specs tab sets them per target group).
+export default function SegmentSelect({ bid, onChanged, id }) {
+  const { toast, confirm, currentUser } = useApp();
   const [saving, setSaving] = useState(false);
 
-  const change = async (e) => {
-    const next = e.target.value;
-    if (next === bid.segment) return;
+  const change = async (next) => {
+    if (!next.length) {
+      toast('warning', 'A bid needs at least one segment.');
+      return;
+    }
+    const groups = (bid.specs?.columns || []).map((c) => segmentLabel(c.segments));
+    if (new Set(groups).size > 1) {
+      const ok = await confirm({
+        title: 'Change every target group?',
+        message: (
+          <>
+            The target groups of <strong>{bid.code}</strong> have different segments. This sets all of them to <strong>{segmentLabel(next)}</strong>. To
+            change one group only, use the Specs tab.
+          </>
+        ),
+        confirmText: 'Change all',
+      });
+      if (!ok) return;
+    }
     setSaving(true);
     try {
-      const saved = await biddingApi.setSegment(bid.id, next, currentUser.name);
-      toast('success', `${bid.code} segment changed to ${next}.`);
+      const saved = await biddingApi.setSegments(bid.id, next, currentUser.name);
+      toast('success', `${bid.code} segment changed to ${segmentLabel(next)}.`);
       onChanged(saved);
     } catch (err) {
       toast('error', `Could not change the segment: ${err.message}`);
@@ -23,21 +42,5 @@ export default function SegmentSelect({ bid, onChanged, className = '', id }) {
     }
   };
 
-  return (
-    <div className={`dx-status-cell ${className}`}>
-      <select
-        id={id}
-        className="form-control form-control-sm dx-status-select"
-        value={bid.segment}
-        onChange={change}
-        disabled={saving}
-        aria-label={`Segment for ${bid.code}`}
-      >
-        {SEGMENTS.map((s) => (
-          <option key={s}>{s}</option>
-        ))}
-      </select>
-      {saving ? <span className="spinner-border spinner-border-sm text-secondary dx-status-spinner" role="status" /> : null}
-    </div>
-  );
+  return <SegmentChecks id={id} value={bid.segments} onChange={change} disabled={saving || !canEditBids(currentUser)} label={`Segment for ${bid.code}`} />;
 }

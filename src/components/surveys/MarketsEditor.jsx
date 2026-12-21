@@ -7,6 +7,7 @@ import { Field, selectPortalProps, selectStyles } from '../ui/FormBits';
 import StatusSelect from './StatusSelect';
 import MarketSettingsForm from './form/MarketSettingsForm';
 import { formChild, formFromSurvey } from './form/formState';
+import { childPath } from '../../utils/routes';
 
 const STATUS_CLASS = { Test: 'test', Live: 'live', 'On Hold': 'hold', 'Ids Awaited': 'awaited', End: 'end' };
 
@@ -159,7 +160,7 @@ export default function MarketsEditor({ f, options, survey = null, selected, onS
           <div className="card dx-inner-card">
             <div className="card-body text-center py-5">
               <h6>No markets yet</h6>
-              <p className="text-muted mb-0">Add a market to set its quota, survey URLs and panel settings. Each market becomes a child survey.</p>
+              <p className="text-muted mb-0">Add a market to set its quota and survey URLs. Each market becomes a child survey.</p>
             </div>
           </div>
         ) : (
@@ -230,7 +231,13 @@ export default function MarketsEditor({ f, options, survey = null, selected, onS
               </div>
 
               <hr className="mt-0" />
-              <MarketSettingsForm key={current.code} f={f} child={current} options={options} />
+              <MarketSettingsForm
+                key={current.code}
+                f={f}
+                child={current}
+                options={options}
+                schedulePath={savedOf(current) ? childPath(survey.id, current.code, 'schedule') : ''}
+              />
 
               <div className="dx-danger-zone">
                 <div>

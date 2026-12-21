@@ -93,7 +93,7 @@ export default function EmailScheduleFormPage() {
   if (!isPanelCountry(child.code)) blocked = `${countryName(child.code)} is not a DataXing panel market, so emails cannot be scheduled.`;
   else if (scheduleId && !row) blocked = 'This scheduled email no longer exists.';
   else if (row && emailScheduleStatus(row) !== 'Scheduled') blocked = 'This email was already sent or cancelled, so it can no longer be edited.';
-  else if (!child.sendSurvey?.email) blocked = `Email is not enabled for ${child.code}. Turn it on under Markets › Send Survey first.`;
+  else if (!child.sendSurvey?.email) blocked = `Email is not enabled for ${child.code}. Turn it on under Panel launch › Send Survey first.`;
   else if (!templates.length) blocked = 'There is no active email template for this market yet. Create one first.';
 
   const chosen = templates.find((t) => t.id === form.templateId);

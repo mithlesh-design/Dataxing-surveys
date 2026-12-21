@@ -6,13 +6,15 @@ import { ErrorState, Spinner } from '../../components/ui/States';
 import Icon from '../../components/Icons';
 import useUnsavedChanges from '../../hooks/useUnsavedChanges';
 import { useApp } from '../../context/AppContext';
+import { SALES_READ_ONLY, canEditBids } from '../../data/users';
 import { formatDateTime } from '../../utils/format';
-import { biddingApi } from '../api/biddingApi';
+import { biddingApi, subscribeToReplies } from '../api/biddingApi';
 import BidStatusSelect from '../components/BidStatusSelect';
+import { segmentLabel } from '../constants';
 import { BIDDING_PATH, bidPath } from '../paths';
 import { placeQuote, quoteHtml } from '../quoteEmail';
-import { buildReply, isReplyDirty } from '../reply';
-import { specsFromBid, validateSpecs } from '../specs';
+import { buildReply, isReplyDirty, isUnreadReply } from '../reply';
+import { mergeSavedSegments, specsFromBid, validateSpecs } from '../specs';
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -46,19 +48,33 @@ export default function BidWorkspace() {
     load();
   }, [load]);
 
+  // Client replies arrive while the bid is open: show them without the loading state (drafts are kept).
+  useEffect(
+    () =>
+      subscribeToReplies(() => {
+        biddingApi
+          .get(bidId)
+          .then((bid) => setState((s) => (s.bid?.id === bid.id ? { ...s, bid } : s)))
+          .catch(() => {}); // the next reply or reload catches up
+      }),
+    [bidId],
+  );
+
   const bid = state.bid;
+  const canEdit = canEditBids(currentUser);
+  const unread = bid ? bid.thread.filter((m) => isUnreadReply(m, currentUser.name)).length : 0;
   const setBid = useCallback((next) => setState((s) => ({ ...s, bid: next })), []);
   const savedSpecs = useMemo(() => (bid ? specsFromBid(bid) : null), [bid]);
 
-  // Follow the saved specs whenever the draft has no local edits. A segment changed on the Bid details card
-  // also goes into an edited draft, so saving Specs later does not put the old segment back.
+  // Follow the saved specs whenever the draft has no local edits. Segments changed on the Bid details card also go
+  // into an edited draft, so saving Specs later does not put the old ones back.
   useEffect(() => {
     if (!savedSpecs) return;
     const prev = lastSaved.current;
     lastSaved.current = savedSpecs;
     setSpecsDraft((draft) => {
       if (!draft || !prev || same(draft, prev)) return savedSpecs;
-      return prev.segment !== savedSpecs.segment ? { ...draft, segment: savedSpecs.segment } : draft;
+      return mergeSavedSegments(draft, prev, savedSpecs);
     });
   }, [savedSpecs]);
 
@@ -151,7 +167,13 @@ export default function BidWorkspace() {
   }
 
   const tabs = [
-    { to: 'email', label: 'Bid Email', dot: replyDirty ? 'warning' : null, dotTitle: 'Unsent email draft' },
+    {
+      to: 'email',
+      label: 'Bid Email',
+      count: unread ? `${unread} new` : undefined,
+      dot: replyDirty ? 'warning' : null,
+      dotTitle: 'Unsent email draft',
+    },
     { to: 'specs', label: 'Specs', count: specsDraft.columns.length, dot: specsDirty ? 'warning' : null, dotTitle: 'Unsaved changes' },
     { to: 'project', label: 'Project', count: bid.orderCount || undefined },
   ];
@@ -159,6 +181,8 @@ export default function BidWorkspace() {
   const context = {
     bid,
     setBid,
+    canEdit,
+    unread,
     reload: load,
     basePath: base,
     savedSpecs,
@@ -180,27 +204,37 @@ export default function BidWorkspace() {
       <div className="dx-title-wrap">
         <div className="dx-title-card dx-workspace-head">
           <div className="dx-workspace-title">
-            <h4 className="dx-title">{bid.code}</h4>
+            <h4 className="dx-title">
+              {bid.code}
+              {bid.orders.length ? <span className="dx-bid-head-projects">{bid.orders.map((o) => o.projectId).join(', ')}</span> : null}
+            </h4>
             <div className="dx-workspace-meta">
-              {bid.client} &middot; {bid.segment} &middot; Assigned To: {bid.assignedTo || 'Unassigned'} &middot; Received {formatDateTime(bid.receivedAt)}
+              {bid.client} &middot; {segmentLabel(bid.segments)} &middot; Assigned To: {bid.assignedTo || 'Unassigned'} &middot; Received {formatDateTime(bid.receivedAt)}
             </div>
           </div>
           <div className="dx-workspace-actions">
             <BidStatusSelect bid={bid} onChanged={setBid} label="Status" className="dx-head-status" reasonStyle="badge" />
-            <button
-              type="button"
-              className="btn btn-light btn-sm"
-              onClick={() => navigate(`${base}/project`, { state: { focusOrder: Date.now() } })}
-            >
-              <Icon name="assignment" size={16} className="mr-1" />
-              Raise Order
-            </button>
+            {canEdit ? (
+              <button
+                type="button"
+                className="btn btn-light btn-sm"
+                onClick={() => navigate(`${base}/project`, { state: { focusOrder: Date.now() } })}
+              >
+                <Icon name="assignment" size={16} className="mr-1" />
+                Raise Order
+              </button>
+            ) : null}
             <button type="button" className="btn btn-light btn-sm" onClick={() => navigate(BIDDING_PATH)}>
               &larr; Back to Bids Q
             </button>
           </div>
         </div>
       </div>
+      {canEdit ? null : (
+        <div className="alert alert-secondary" role="note">
+          {SALES_READ_ONLY} Ask a Manager / TL for changes.
+        </div>
+      )}
       <RouteTabs items={tabs} label="Bid sections" />
       <div className="dx-tab-panel">
         <Outlet context={context} />

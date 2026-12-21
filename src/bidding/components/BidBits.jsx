@@ -1,9 +1,23 @@
 import { STATUS_BADGE } from '../constants';
 import { turnaround } from '../format';
 
-// Compact segment tag (B2B / B2C / Other).
-export function SegmentTag({ segment, className = '' }) {
-  return <span className={`dx-bid-segment dx-bid-segment-${String(segment).toLowerCase()} ${className}`}>{segment}</span>;
+// Compact segment tags (B2B / B2C / Other), one per segment.
+export function SegmentTags({ segments, className = '' }) {
+  return (
+    <span className={`dx-bid-segments ${className}`}>
+      {(segments || []).map((s) => (
+        <span key={s} className={`dx-bid-segment dx-bid-segment-${s.toLowerCase()}`}>
+          {s}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+// "2 new replies" on bids with client replies the user has not opened.
+export function NewReplies({ count, className = '' }) {
+  if (!count) return null;
+  return <span className={`badge badge-danger dx-bid-new-replies ${className}`}>{count === 1 ? 'New reply' : `${count} new replies`}</span>;
 }
 
 // Response-time indicator for a bid (see format.turnaround).

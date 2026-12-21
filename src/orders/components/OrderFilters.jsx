@@ -1,31 +1,67 @@
 import { filterError } from '../../components/surveys/SurveyFilters';
 import { ButtonSpinner } from '../../components/ui/States';
-import { PM_NAMES } from '../../data/constants';
+import { COUNTRIES, PM_NAMES } from '../../data/constants';
 import { ORDER_TYPES, UNASSIGNED } from '../../bidding/constants';
-import { ORDER_STATUSES } from '../../bidding/orders';
+import { toYmd } from '../../utils/format';
 
 export const EMPTY_ORDER_FILTERS = {
   startDate: '',
   endDate: '',
   pmName: '',
   orderType: '',
-  status: '',
+  country: '',
   search: '',
 };
 
-// Filter card for the Orders list: same grid, labels and buttons as the Bids Q filter card.
-// Dates filter on when the order was generated.
+const DAY_RANGES = [
+  { days: 1, label: 'Today' },
+  { days: 3, label: 'Last 3 days' },
+  { days: 7, label: 'Last 7 days' },
+  { days: 30, label: 'Last 30 days' },
+];
+
+// The dates of the last `days` days, today included.
+const lastDays = (days) => {
+  const start = new Date();
+  start.setDate(start.getDate() - (days - 1));
+  return { startDate: toYmd(start), endDate: toYmd(new Date()) };
+};
+
+// Filter card for the Orders list: same grid, labels and buttons as the Bids Q filter card. The dates are those the
+// orders were created on; the quick ranges fill them in and apply. The status is filtered with the pills above the
+// table.
 export default function OrderFilters({ values, onChange, onApply, onExport, onClear, exporting, busy }) {
   const set = (key) => (e) => onChange({ ...values, [key]: e.target.value });
   const error = filterError(values);
   const submit = (e) => {
     e.preventDefault();
-    if (!error) onApply();
+    if (!error) onApply(values);
   };
 
   return (
     <form className="jumbotron bg-white p-3 border shadow-sm dx-filter-card" onSubmit={submit} noValidate>
-      <div className="mb-3">Filter</div>
+      <div className="d-flex align-items-center flex-wrap mb-3">
+        <span className="mr-3">Filter</span>
+        <span className="dx-ord-ranges" role="group" aria-label="Order created">
+          <span className="text-muted small">Order created:</span>
+          {DAY_RANGES.map((r) => {
+            const range = lastDays(r.days);
+            const active = values.startDate === range.startDate && values.endDate === range.endDate;
+            return (
+              <button
+                key={r.days}
+                type="button"
+                className={`btn btn-sm ${active ? 'btn-dark' : 'btn-outline-secondary'}`}
+                aria-pressed={active}
+                onClick={() => onApply({ ...values, ...range })}
+                disabled={busy}
+              >
+                {r.label}
+              </button>
+            );
+          })}
+        </span>
+      </div>
       <div className="form-row">
         <div className="col-6 col-lg-3 dx-filter-field">
           <label htmlFor="of-start">Start Date</label>
@@ -54,7 +90,7 @@ export default function OrderFilters({ values, onChange, onApply, onExport, onCl
           </select>
         </div>
         <div className="col-6 col-lg-3 dx-filter-field">
-          <label htmlFor="of-type">Order Type</label>
+          <label htmlFor="of-type">Methodology</label>
           <select id="of-type" className="form-control" value={values.orderType} onChange={set('orderType')}>
             <option value="">--Choose--</option>
             {ORDER_TYPES.map((t) => (
@@ -67,11 +103,13 @@ export default function OrderFilters({ values, onChange, onApply, onExport, onCl
       </div>
       <div className="form-row">
         <div className="col-6 col-lg-3 dx-filter-field">
-          <label htmlFor="of-status">Status</label>
-          <select id="of-status" className="form-control" value={values.status} onChange={set('status')}>
+          <label htmlFor="of-country">Country</label>
+          <select id="of-country" className="form-control" value={values.country} onChange={set('country')}>
             <option value="">--Choose--</option>
-            {ORDER_STATUSES.map((s) => (
-              <option key={s}>{s}</option>
+            {COUNTRIES.map((c) => (
+              <option key={c.code} value={c.code}>
+                {c.name} ({c.code})
+              </option>
             ))}
           </select>
         </div>

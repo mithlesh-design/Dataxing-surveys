@@ -2,7 +2,8 @@ import { EmptyState, ErrorState, Spinner } from '../ui/States';
 import Pagination, { ViewSize, rangeLabel } from '../ui/Pagination';
 
 // Card wrapper shared by both survey tables: view-size picker, range label, overlays and states.
-export default function SurveyTableCard({ list, children, toolbar = null }) {
+// `numbered` adds page number buttons to the pagination.
+export default function SurveyTableCard({ list, children, toolbar = null, numbered = false }) {
   const { loading, loaded, error, total, page, pageSize, setPage, changePageSize, reload } = list;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
@@ -39,7 +40,7 @@ export default function SurveyTableCard({ list, children, toolbar = null }) {
           ) : null}
           <div className="table-responsive dx-table-scroll">{children}</div>
         </div>
-        <Pagination page={page} totalPages={totalPages} onChange={setPage} disabled={loading} />
+        <Pagination page={page} totalPages={totalPages} onChange={setPage} disabled={loading} numbered={numbered} />
       </>
     );
 

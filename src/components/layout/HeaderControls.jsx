@@ -1,8 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import Icon from '../Icons';
 import { HEADER_COUNTRIES } from '../../data/constants';
 import { useApp } from '../../context/AppContext';
+import { USERS, followsBid } from '../../data/users';
 import { activityApi } from '../../api/activityApi';
+import { biddingApi, subscribeToReplies } from '../../bidding/api/biddingApi';
+import { bidPath } from '../../bidding/paths';
 import { formatLogWhen } from '../../utils/format';
 import { summarizeLog } from '../../utils/changeLog';
 
@@ -61,7 +65,24 @@ const useOutsideClose = (open, setOpen) => {
 export function NotificationsMenu({ withLabel = false }) {
   const [open, setOpen] = useState(false);
   const [state, setState] = useState({ loading: false, items: [], unread: 0, error: '' });
+  const [replies, setReplies] = useState([]);
   const ref = useOutsideClose(open, setOpen);
+  const { currentUser } = useApp();
+
+  // Client replies on bids the user has not opened yet. They stay listed until the thread is opened.
+  const loadReplies = useCallback(
+    () =>
+      biddingApi
+        .unreadReplies(currentUser.name)
+        .then((list) => setReplies(list.filter((r) => followsBid(currentUser, r))))
+        .catch(() => {}),
+    [currentUser],
+  );
+  useEffect(() => {
+    loadReplies();
+    return subscribeToReplies(loadReplies);
+  }, [loadReplies]);
+  const unread = state.unread + replies.length;
 
   const refreshCount = () =>
     activityApi
@@ -79,6 +100,7 @@ export function NotificationsMenu({ withLabel = false }) {
     const next = !open;
     setOpen(next);
     if (next) {
+      loadReplies();
       setState((s) => ({ ...s, loading: true, error: '' }));
       activityApi
         .recent(8)
@@ -101,11 +123,26 @@ export function NotificationsMenu({ withLabel = false }) {
         aria-label="Notifications"
       >
         <Icon name="notifications" size={withLabel ? 22 : 20} />
-        {state.unread > 0 ? <span className="dx-badge-count">{state.unread > 999 ? '999+' : state.unread}</span> : null}
+        {unread > 0 ? <span className="dx-badge-count">{unread > 999 ? '999+' : unread}</span> : null}
         {withLabel ? <span className="dx-icon-btn-label">Notification</span> : null}
       </button>
       {open ? (
         <div className="dx-menu dx-menu-notifications" role="menu">
+          {replies.length ? (
+            <>
+              <div className="dx-menu-header">Client replies ({replies.length})</div>
+              {replies.map((r) => (
+                <Link key={r.id} to={bidPath(r.bidId, 'email')} className="dx-menu-item dx-notification" onClick={() => setOpen(false)}>
+                  <div className="dx-notification-when">{formatLogWhen(r.at)}</div>
+                  <div>
+                    <strong>{[r.code, ...r.projectIds].join(' / ')}</strong> &middot; {r.client}
+                  </div>
+                  <div className="text-truncate">{r.snippet}</div>
+                </Link>
+              ))}
+              <div className="dx-menu-divider" />
+            </>
+          ) : null}
           <div className="dx-menu-header">Recent activity</div>
           {state.loading ? (
             <div className="text-center py-3">
@@ -132,7 +169,7 @@ export function NotificationsMenu({ withLabel = false }) {
 export function UserMenu({ withLabel = false }) {
   const [open, setOpen] = useState(false);
   const ref = useOutsideClose(open, setOpen);
-  const { currentUser } = useApp();
+  const { currentUser, switchUser } = useApp();
   return (
     <div className="dx-dropdown" ref={ref}>
       <button
@@ -150,6 +187,7 @@ export function UserMenu({ withLabel = false }) {
         <div className="dx-menu dx-menu-user" role="menu">
           <div className="dx-menu-header text-truncate" title={currentUser.email}>
             {currentUser.name}
+            <div className="font-weight-normal text-muted">{currentUser.role}</div>
           </div>
           <a className="dx-menu-item" href="#" role="menuitem" onClick={(e) => e.preventDefault()}>
             Profile
@@ -157,6 +195,24 @@ export function UserMenu({ withLabel = false }) {
           <a className="dx-menu-item" href="#" role="menuitem" onClick={(e) => e.preventDefault()}>
             Settings
           </a>
+          <div className="dx-menu-divider" />
+          <div className="dx-menu-header">View as (demo)</div>
+          {USERS.map((u) => (
+            <button
+              key={u.name}
+              type="button"
+              className="dx-menu-item dx-menu-user-option"
+              role="menuitemradio"
+              aria-checked={u.name === currentUser.name}
+              onClick={() => {
+                switchUser(u.name);
+                setOpen(false);
+              }}
+            >
+              {u.name} <span className="small">&middot; {u.role}</span>
+              {u.name === currentUser.name ? <Icon name="check" size={16} /> : null}
+            </button>
+          ))}
           <div className="dx-menu-divider" />
           <a className="dx-menu-item" href="#" role="menuitem" onClick={(e) => e.preventDefault()}>
             Logout

@@ -23,13 +23,13 @@ npm run build      # production bundle in dist/
 | `#/admin/surveys/new` | **Create survey** stepper: ① Project Setup → ② Markets → ③ Review & Create. `?clone=<id>` = Group Clone, `&market=<childId>` = Duplicate one market |
 | `#/admin/surveys/:id/overview` | Survey details, markets snapshot (inline status, Configure, Test; market names open the child project), client redirect links, **summary cards** (Completes, Quota, Hits, IR %, Dropout %, Median LOI, Field window), recent activity |
 | `…/setup` | Project-level form, inline editing with sticky Save bar |
-| `…/markets/:code` | Master-detail market editor: add/remove markets, quota, child name, per-market status, panel settings, URLs / unique-link CSV, pre-screen |
+| `…/markets/:code` | Master-detail market editor: add/remove markets, quota, child name, per-market status, URLs / unique-link CSV, pre-screen (external markets). Panel launch settings are on the market's Schedule page |
 | `…/partners`, `…/partners/new`, `…/partners/:pid` | Partner table (Edit, Links, Export, Delete) + full-page add/edit partner |
 | `…/testing` | Per-market Copy Test Link / Run Test, test users |
 | `…/fieldwork` | In-Field Stats (date/status filters, Last 24h), partner performance, Export All Users |
 | `…/activity` | Full change log with action / market filters |
 | `#/admin/surveys/:id/child/:code/…` | **Child project workspace** (one market): the same tabs scoped to that market — Overview → Setup → Markets → Partners → Testing → Fieldwork → Activity → **Schedule**. Markets shows only this market (add/remove markets from the parent); Setup stays project-level |
-| `…/child/:code/schedule` | Child only: email templates and scheduled emails for that market's panelists. Available in the six panel markets (IN, JP, MY, PH, SG, UK) with Email turned on under Send Survey |
+| `…/child/:code/schedule` | Child only: panel launch settings (SMS/WhatsApp name, pre-screen, points, DX Quota, Send Survey, disclaimer), email templates and scheduled emails for that market's panelists. Available in the six panel markets (IN, JP, MY, PH, SG, UK); emails need Email turned on under Panel launch › Send Survey |
 | `…/schedule/templates/new`, `…/templates/:tid` | Full-page create / edit email template (placeholders, live preview, active flag) |
 | `…/schedule/emails/new`, `…/emails/:eid` | Full-page schedule / edit email: template, send date & time, audience (all eligible panelists or an invite limit) |
 | `#/admin/schedule-survey` | Redirects to `#/admin/surveys` (legacy links keep working) |

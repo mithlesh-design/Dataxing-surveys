@@ -6,22 +6,26 @@ import { ErrorState, Spinner } from '../../../components/ui/States';
 import Icon from '../../../components/Icons';
 import StatusSelect from '../../../components/surveys/StatusSelect';
 import { exportAllUsers, partnerServesMarket } from '../../../components/surveys/details/InsightCards';
-import { formFromSurvey, toPayload } from '../../../components/surveys/form/formState';
+import { LAUNCH_KEYS, formFromSurvey, launchSettings, marketSettings, toPayload } from '../../../components/surveys/form/formState';
 import useSurveyForm from '../../../hooks/useSurveyForm';
 import useUnsavedChanges from '../../../hooks/useUnsavedChanges';
 import { childNameOf, emailScheduleStatus, projectIdOf, surveyApi } from '../../../api/surveyApi';
 import { countryName, isPanelCountry } from '../../../data/constants';
 import { useApp } from '../../../context/AppContext';
 import { isChildLogEntry } from '../../../utils/changeLog';
+import { biddingApi } from '../../../bidding/api/biddingApi';
 import { SURVEYS_PATH, childPath, createSurveyPath, surveyPath } from '../../../utils/routes';
 
 const withoutChildren = (form) => JSON.stringify({ ...form, children: null });
+// The market settings / the panel launch settings of every market, to tell which of the two pages has edits.
+const partOf = (form, pick) => JSON.stringify(form.children.map(pick));
 
 /**
  * Full-page survey workspace: header and horizontal tabs for the whole lifecycle.
  * With a `childCode` route param it is the child project (one market) workspace: every tab is
  * scoped to that market and a Schedule tab is added.
- * Setup and Markets edit one shared draft (saved together); other tabs act on the saved survey.
+ * Setup, Markets and the panel launch on Schedule edit one shared draft (saved together); other tabs act on the
+ * saved survey.
  */
 export default function SurveyWorkspace() {
   const { surveyId, childCode } = useParams();
@@ -63,24 +67,46 @@ export default function SurveyWorkspace() {
 
   const savedForm = useMemo(() => (state.survey ? formFromSurvey(state.survey) : null), [state.survey]);
   const setupDirty = !!(draft.form && savedForm) && withoutChildren(draft.form) !== withoutChildren(savedForm);
-  const marketsDirty = !!(draft.form && savedForm) && JSON.stringify(draft.form.children) !== JSON.stringify(savedForm.children);
+  const ready = !!(draft.form && savedForm);
+  const marketsDirty = ready && partOf(draft.form, marketSettings) !== partOf(savedForm, marketSettings);
+  const launchDirty = ready && partOf(draft.form, launchSettings) !== partOf(savedForm, launchSettings);
 
   const { bypass } = useUnsavedChanges(draft.dirty || pageGuard.dirty, {
-    isAllowed: (path) => !pageGuard.dirty && (path.startsWith(`${base}/setup`) || path.startsWith(`${base}/markets`)),
+    isAllowed: (path) => !pageGuard.dirty && ['setup', 'markets', 'schedule'].some((section) => path.startsWith(`${base}/${section}`)),
     onDiscard: () => {
       if (draft.dirty) draft.reset();
       setPageGuard({ dirty: false, message: '' });
     },
-    message: pageGuard.dirty ? pageGuard.message : 'You have unsaved changes in Setup / Markets. Leave without saving?',
+    message: pageGuard.dirty ? pageGuard.message : `You have unsaved changes in Setup / Markets${childCode ? ' / Schedule' : ''}. Leave without saving?`,
   });
+
+  const onlyLaunchErrors = (code) => {
+    const keys = Object.keys(draft.validation.children[code] || {});
+    return isPanelCountry(code) && keys.length > 0 && keys.every((k) => LAUNCH_KEYS.includes(k));
+  };
 
   const showErrors = () => {
     draft.revealAll();
     if (draft.setupErrorCount) navigate(`${base}/setup`);
-    else if (childCode) navigate(`${base}/markets`);
     else {
-      const failing = draft.form.children.find((c) => draft.validation.children[c.code]);
-      navigate(`${base}/markets${failing ? `/${failing.code}` : ''}`);
+      const failing = childCode || draft.form.children.find((c) => draft.validation.children[c.code])?.code;
+      if (failing && onlyLaunchErrors(failing)) navigate(childPath(surveyId, failing, 'schedule'));
+      else navigate(`${base}/markets${failing && !childCode ? `/${failing}` : ''}`);
+    }
+    // Once the page shows the errors, bring the first one into view.
+    setTimeout(() => document.querySelector('.dx-content .is-invalid')?.scrollIntoView({ block: 'center' }), 100);
+  };
+
+  // Markets the PM adds to (or removes from) a project created from an order are mapped to that order.
+  const syncOrder = async (saved) => {
+    try {
+      const markets = saved.children.map((c) => ({ code: c.code, n: c.clientQuota }));
+      const synced = await biddingApi.syncProjectMarkets(saved.id, markets, currentUser.name);
+      const tell = (codes, text) => codes?.length && toast('info', `${codes.map(countryName).join(', ')} ${text} order ${synced.projectId}.`, { timeout: 6000 });
+      tell(synced?.added, 'also added to');
+      tell(synced?.removed, 'also removed from');
+    } catch (err) {
+      toast('warning', `The project was saved, but its order could not be updated: ${err.message}`, { timeout: 8000 });
     }
   };
 
@@ -104,6 +130,7 @@ export default function SurveyWorkspace() {
       draft.reset(formFromSurvey(saved));
       setState((s) => ({ ...s, survey: saved }));
       toast('success', `${saved.projectName} saved.`);
+      await syncOrder(saved);
     } catch (err) {
       draft.setServerError({ message: err.message, field: err.field });
       draft.revealAll();
@@ -117,7 +144,7 @@ export default function SurveyWorkspace() {
   const discardDraft = async () => {
     const ok = await confirm({
       title: 'Discard changes?',
-      message: 'All unsaved edits in Setup and Markets will be reverted to the saved survey.',
+      message: `All unsaved edits in Setup${childCode ? ', Markets and Schedule' : ' and Markets'} will be reverted to the saved survey.`,
       confirmText: 'Discard',
       variant: 'danger',
     });
@@ -187,6 +214,8 @@ export default function SurveyWorkspace() {
         log: survey.changeLog.filter((e) => isChildLogEntry(survey, child, e)).length,
       }
     : { markets: marketCount, partners: survey.partners.length, tests: survey.testUsers.length, log: survey.changeLog.length };
+  const launchErrors = Boolean(child) && onlyLaunchErrors(child.code);
+  const marketErrors = draft.marketErrorCount > 0 && !launchErrors;
   const tabs = [
     { to: 'overview', label: 'Overview' },
     {
@@ -199,8 +228,8 @@ export default function SurveyWorkspace() {
       to: 'markets',
       label: 'Markets',
       count: counts.markets,
-      dot: draft.marketErrorCount ? 'danger' : marketsDirty ? 'warning' : null,
-      dotTitle: draft.marketErrorCount ? 'Needs attention' : 'Unsaved changes',
+      dot: marketErrors ? 'danger' : marketsDirty ? 'warning' : null,
+      dotTitle: marketErrors ? 'Needs attention' : 'Unsaved changes',
     },
     { to: 'partners', label: 'Partners', count: counts.partners },
     { to: 'testing', label: 'Testing', count: counts.tests },
@@ -209,7 +238,13 @@ export default function SurveyWorkspace() {
   ];
   if (child) {
     const upcoming = survey.emailSchedules.filter((e) => e.code === child.code && emailScheduleStatus(e) === 'Scheduled').length;
-    tabs.push({ to: 'schedule', label: 'Schedule', count: upcoming || undefined });
+    tabs.push({
+      to: 'schedule',
+      label: 'Schedule',
+      count: upcoming || undefined,
+      dot: launchErrors ? 'danger' : launchDirty ? 'warning' : null,
+      dotTitle: launchErrors ? 'Needs attention' : 'Unsaved changes',
+    });
   }
 
   const context = {

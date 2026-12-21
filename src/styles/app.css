@@ -419,6 +419,23 @@ a.dx-menu-item:focus {
   text-decoration: none;
   box-shadow: var(--dx-shadow-red);
 }
+.dx-menu-user-option {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: calc(100% - 10px);
+  border: 0;
+  background: none;
+  text-align: left;
+  white-space: nowrap;
+}
+.dx-menu-user-option:hover,
+.dx-menu-user-option:focus {
+  background: #f1f3f5;
+}
+.dx-menu-user-option .dx-icon {
+  margin-left: auto;
+}
 .dx-menu-divider {
   height: 1px;
   margin: 5px 0;
@@ -651,6 +668,20 @@ a.dx-menu-item:focus {
 .dx-pagination .btn-dark {
   font-size: 15px;
   padding: 5px 9px;
+}
+.dx-page-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.dx-page-buttons .btn:not(.btn-dark) {
+  min-width: 34px;
+}
+.dx-page-gap {
+  margin-right: 4px;
+  padding: 0 4px;
+  color: var(--dx-muted);
 }
 
 .dx-spinner {

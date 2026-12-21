@@ -6,244 +6,75 @@ import { useApp } from '../../context/AppContext';
 import { countryName } from '../../data/constants';
 import { formatDateTime } from '../../utils/format';
 import { biddingApi } from '../api/biddingApi';
-import { BID_STATUS, MIN_ORDER_VALUE_USD, ORDER_APPROVERS, ORDER_TYPE_OTHERS, ORDER_TYPES } from '../constants';
-import { formatUsd } from '../format';
-import { approvalState, belowMinimum, blankOrderForm, canRaiseAtValue, defaultFinalCpis, finalCpiKey, orderPricing, validateOrderForm } from '../raiseOrder';
-import { scopeRows, servicesTotal, signedUsd } from '../specs';
+import { saveFile } from '../api/fileStore';
+import {
+  BASE_CURRENCY,
+  BID_STATUS,
+  CURRENCY_OTHERS,
+  MIN_ORDER_VALUE_USD,
+  ORDER_CURRENCIES,
+  ORDER_TYPE_OTHERS,
+  ORDER_TYPES,
+  UNASSIGNED,
+} from '../constants';
+import { currencyPrefix, formatMoney, formatUsd, signedMoney } from '../format';
+import {
+  belowMinimum,
+  blankOrderForm,
+  canRaiseAtValue,
+  isPriced,
+  lineKey,
+  orderCurrency,
+  orderLines,
+  orderPricing,
+  orderRate,
+  validateOrderForm,
+} from '../raiseOrder';
+import { scopeRows } from '../specs';
 import { orderPath } from '../../orders/paths';
 import AutoTextarea from './AutoTextarea';
+import OrderApproval from './OrderApproval';
+import OrderDocuments from './OrderDocuments';
 
-const show = (v) => (Number.isFinite(v) ? v.toLocaleString('en-US') : '—');
 const MIN = formatUsd(MIN_ORDER_VALUE_USD);
 
 /**
- * Minimum order value check below the order value: orders under MIN_ORDER_VALUE_USD need an approved request
- * before they can be raised. Shows the request form, the pending request (with the approver's decision) or the
- * outcome. `value` is the order value at the Final CPIs entered so far; `priced` is false while a Final CPI is
- * missing (no request can be made for an incomplete value).
+ * Raise Order (Project tab): methodology, currency, final N and CPI per market, the order value they give, the
+ * minimum order value approval, documents and notes for the PM. Raising generates the order's DXD project ID.
  */
-function ApprovalPanel({ bid, value, priced, onBidChange }) {
-  const { toast, currentUser } = useApp();
-  const approval = bid.orderApproval || null;
-  const status = approvalState(approval, value);
-  const [requesting, setRequesting] = useState(false);
-  const [approver, setApprover] = useState(ORDER_APPROVERS[0]);
-  const [reason, setReason] = useState('');
-  const [note, setNote] = useState('');
-  const [showError, setShowError] = useState(false);
-  const [busy, setBusy] = useState('');
-
-  useEffect(() => {
-    setRequesting(false);
-    setNote('');
-  }, [approval?.id, approval?.status]);
-
-  if (status === 'not-needed') return null;
-
-  const call = async (key, fn, success) => {
-    setBusy(key);
-    try {
-      const saved = await fn();
-      onBidChange(saved);
-      toast('success', success);
-      return true;
-    } catch (err) {
-      toast('error', err.message);
-      return false;
-    } finally {
-      setBusy('');
-    }
-  };
-
-  const sendRequest = async () => {
-    if (!reason.trim()) {
-      setShowError(true);
-      return;
-    }
-    const ok = await call(
-      'request',
-      () => biddingApi.requestOrderApproval(bid.id, { amount: value, approver, reason }, currentUser.name),
-      `Approval requested from ${approver} for ${formatUsd(value)}.`,
-    );
-    if (ok) {
-      setReason('');
-      setShowError(false);
-    }
-  };
-
-  const decide = (approve) =>
-    call(
-      approve ? 'approve' : 'reject',
-      () => biddingApi.decideOrderApproval(bid.id, { approve, note }, currentUser.name),
-      approve ? `Approved: an order of ${formatUsd(approval.amount)} can now be raised.` : 'Approval request rejected.',
-    );
-
-  const withdraw = () => call('withdraw', () => biddingApi.withdrawOrderApproval(bid.id, currentUser.name), 'Approval request withdrawn.');
-
-  const requestForm = (
-    // Not a <form>: the panel sits inside the Raise Order form.
-    <div className="dx-bid-approval-form">
-      <div className="form-row">
-        <div className="col-12">
-          <Field label="Approver" required htmlFor="approval-approver" className="mb-2">
-            <select id="approval-approver" className="form-control form-control-sm" value={approver} onChange={(e) => setApprover(e.target.value)}>
-              {ORDER_APPROVERS.map((a) => (
-                <option key={a}>{a}</option>
-              ))}
-            </select>
-          </Field>
-        </div>
-        <div className="col-12">
-          <Field label="Reason" required htmlFor="approval-reason" className="mb-2" error={showError && !reason.trim() ? 'Give a reason.' : ''}>
-            <AutoTextarea
-              id="approval-reason"
-              className={`form-control form-control-sm ${showError && !reason.trim() ? 'is-invalid' : ''}`}
-              rows={2}
-              placeholder="e.g. pilot order, client will scale up next month"
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              autoFocus
-            />
-          </Field>
-        </div>
-      </div>
-      <button type="button" className="btn btn-warning btn-sm mr-2" onClick={sendRequest} disabled={Boolean(busy)}>
-        {busy === 'request' ? <ButtonSpinner /> : null}
-        Send request for {formatUsd(value)}
-      </button>
-      <button type="button" className="btn btn-light btn-sm" onClick={() => setRequesting(false)} disabled={Boolean(busy)}>
-        Cancel
-      </button>
-    </div>
-  );
-
-  const requestButton = (label) =>
-    requesting ? (
-      requestForm
-    ) : (
-      <button
-        type="button"
-        className="btn btn-outline-dark btn-sm"
-        onClick={() => setRequesting(true)}
-        disabled={!priced}
-        title={priced ? undefined : 'Enter a final CPI for every market first'}
-      >
-        {label}
-      </button>
-    );
-
-  if (status === 'pending') {
-    return (
-      <div className="alert alert-info py-2 small dx-bid-approval" role="status">
-        <div className="font-weight-bold">Approval pending &middot; {approval.approver}</div>
-        <div>
-          Order of {formatUsd(approval.amount)} (below the {MIN} minimum), requested by {approval.requestedBy}, {formatDateTime(approval.requestedAt)}.
-        </div>
-        <div className="dx-bid-approval-reason">Reason: {approval.reason}</div>
-        {Math.abs(value - approval.amount) >= 0.005 ? (
-          <div className="text-danger mt-1">The order value is now {formatUsd(value)}; the request is for {formatUsd(approval.amount)}.</div>
-        ) : null}
-        <div className="dx-bid-approval-decide">
-          <span className="dx-mini-label d-block">Approver decision ({approval.approver})</span>
-          <input
-            className="form-control form-control-sm mb-2"
-            placeholder="Note (optional)"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()}
-            aria-label="Approval note"
-          />
-          <button type="button" className="btn btn-success btn-sm mr-2" onClick={() => decide(true)} disabled={Boolean(busy)}>
-            {busy === 'approve' ? <ButtonSpinner /> : null}
-            Approve
-          </button>
-          <button type="button" className="btn btn-outline-danger btn-sm mr-2" onClick={() => decide(false)} disabled={Boolean(busy)}>
-            {busy === 'reject' ? <ButtonSpinner /> : null}
-            Reject
-          </button>
-          <button type="button" className="btn btn-link btn-sm p-0" onClick={withdraw} disabled={Boolean(busy)}>
-            Withdraw request
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  if (status === 'approved') {
-    return (
-      <div className="alert alert-success py-2 small dx-bid-approval" role="status">
-        <div className="font-weight-bold">Approved by {approval.approver}</div>
-        <div>
-          {formatDateTime(approval.decidedAt)} &middot; covers an order of {formatUsd(approval.amount)} or more (below the {MIN} minimum).
-        </div>
-        {approval.decisionNote ? <div className="dx-bid-approval-reason">Note: {approval.decisionNote}</div> : null}
-      </div>
-    );
-  }
-
-  let tone = 'warning';
-  let message = (
-    <>
-      The minimum order value is <strong>{MIN}</strong>; this order is <strong>{formatUsd(value)}</strong>. Orders below the minimum need approval
-      before they can be raised.
-    </>
-  );
-  let action = 'Request approval';
-  if (status === 'rejected') {
-    tone = 'danger';
-    message = (
-      <>
-        <strong>{approval.approver} rejected</strong> an order of {formatUsd(approval.amount)} ({formatDateTime(approval.decidedAt)})
-        {approval.decisionNote ? `: ${approval.decisionNote}` : '.'} Change the final CPIs to reach {MIN}, or request approval again.
-      </>
-    );
-    action = 'Request again';
-  } else if (status === 'outdated') {
-    message = (
-      <>
-        {approval.approver} approved an order of {formatUsd(approval.amount)} or more, but this order is now <strong>{formatUsd(value)}</strong>.
-        Request approval for the new value.
-      </>
-    );
-    action = 'Request again';
-  }
-  return (
-    <div className={`alert alert-${tone} py-2 small dx-bid-approval`} role="status">
-      <div className="mb-2">{message}</div>
-      {requestButton(action)}
-    </div>
-  );
-}
-
-/**
- * Raise Order (Project tab): order type, Final CPI per market, GM, the order value they give, the minimum order
- * value approval and notes for the PM. Raising generates the order's DXD project ID.
- */
-export default function RaiseOrderForm({ bid, specs, blocked, blockedNote, formRef, onRaised, onBidChange }) {
+export default function RaiseOrderForm({ bid, specs, blocked, blockedNote, blockedReason, formRef, onRaised, onBidChange }) {
   const { toast, confirm, currentUser } = useApp();
-  const [form, setForm] = useState(() => blankOrderForm(specs));
+  const [form, setForm] = useState(blankOrderForm);
+  const [documents, setDocuments] = useState([]);
   const [showErrors, setShowErrors] = useState(false);
   const [raising, setRaising] = useState(false);
   const [lastRaised, setLastRaised] = useState(null);
 
-  // Saved specs that change (new markets, new bid CPIs) reset the Final CPIs to the new bid CPIs.
-  const defaultsKey = useMemo(() => JSON.stringify(defaultFinalCpis(specs)), [specs]);
+  // Saved specs that change (new markets, new bid N or CPIs) start the final N and CPIs from the bid again.
+  const bidLinesKey = useMemo(() => JSON.stringify(orderLines(specs, blankOrderForm())), [specs]);
   useEffect(() => {
-    setForm((f) => ({ ...f, finalCpi: JSON.parse(defaultsKey) }));
-  }, [defaultsKey]);
+    setForm((f) => ({ ...f, n: {}, cpi: {} }));
+  }, [bidLinesKey]);
 
   const groups = scopeRows(specs);
   const multi = groups.length > 1;
+  const lines = new Map(orderLines(specs, form).map((l) => [l.key, l]));
   const errors = validateOrderForm(specs, form);
   const pricing = orderPricing(specs, form);
-  const priced = !Object.keys(errors).some((k) => k.startsWith('cpi:'));
-  const below = belowMinimum(pricing.value);
-  const allowed = canRaiseAtValue(bid.orderApproval, pricing.value);
-  const services = servicesTotal(specs);
+  const priced = isPriced(errors);
+  const allowed = priced && canRaiseAtValue(bid.orderApproval, pricing.valueUsd);
+  const currency = orderCurrency(form);
+  const foreign = currency !== BASE_CURRENCY;
   const err = (key) => (showErrors ? errors[key] || '' : '');
 
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
-  const setCpi = (key, value) => setForm((f) => ({ ...f, finalCpi: { ...f.finalCpi, [key]: value } }));
+  const setLine = (field, key, value) => setForm((f) => ({ ...f, [field]: { ...f[field], [key]: value } }));
+
+  // Final CPIs typed in the previous currency do not apply to the new one.
+  const changeCurrency = (code) => {
+    if (Object.keys(form.cpi).length) toast('info', 'The final CPIs were set back to the bid CPIs for the new currency.');
+    set({ currency: code, currencyOther: '', fxRate: '', cpi: {} });
+  };
 
   const raise = async (e) => {
     e.preventDefault();
@@ -272,10 +103,12 @@ export default function RaiseOrderForm({ bid, specs, blocked, blockedNote, formR
     }
     setRaising(true);
     try {
-      const { bid: saved, order } = await biddingApi.raiseOrder(bid.id, form, currentUser.name);
+      await Promise.all(documents.map((d) => saveFile(d.id, d.file)));
+      const { bid: saved, order } = await biddingApi.raiseOrder(bid.id, { ...form, documents }, currentUser.name);
       toast('success', `${order.projectId} generated: order raised and added to the PM queue. ${saved.code} is now ${BID_STATUS.ORDERED}.`, { timeout: 6000 });
       setLastRaised(order);
-      setForm(blankOrderForm(specs));
+      setForm(blankOrderForm());
+      setDocuments([]);
       setShowErrors(false);
       onRaised(saved, order);
     } catch (error) {
@@ -286,6 +119,28 @@ export default function RaiseOrderForm({ bid, specs, blocked, blockedNote, formR
     }
   };
 
+  let submitTitle;
+  if (blocked) submitTitle = blockedReason;
+  else if (priced && !allowed) submitTitle = `Orders below ${MIN} need an approved request`;
+
+  const lineInput = (line, field, label, props) => {
+    const message = err(`${field}:${line.key}`);
+    return (
+      <>
+        <input
+          type="number"
+          min={0}
+          className={`form-control form-control-sm ${message ? 'is-invalid' : ''}`}
+          value={line[field]}
+          onChange={(e) => setLine(field, line.key, e.target.value)}
+          aria-label={label}
+          {...props}
+        />
+        {message ? <div className="invalid-feedback d-block">{message}</div> : null}
+      </>
+    );
+  };
+
   return (
     <form ref={formRef} className="card dx-inner-card mb-4 dx-bid-order-form" onSubmit={raise} noValidate>
       <div className="card-body">
@@ -293,8 +148,8 @@ export default function RaiseOrderForm({ bid, specs, blocked, blockedNote, formR
         {blockedNote}
         {lastRaised ? (
           <div className="alert alert-success py-2 small" role="status">
-            <strong>{lastRaised.projectId}</strong> generated automatically. The order ({formatUsd(lastRaised.total)}) is in the PM queue.{' '}
-            <Link to={orderPath(lastRaised.projectId)}>Open in Orders</Link>
+            <strong>{lastRaised.projectId}</strong> generated automatically. The order ({formatMoney(lastRaised.total, lastRaised.currency)}) is in the PM
+            queue. <Link to={orderPath(lastRaised.projectId)}>Open in Orders</Link>
           </div>
         ) : null}
         {bid.orders.length ? (
@@ -312,7 +167,11 @@ export default function RaiseOrderForm({ bid, specs, blocked, blockedNote, formR
         ) : null}
 
         <fieldset disabled={blocked || raising} className="dx-bid-fieldset">
-          <Field label="Order Type" required htmlFor="order-type" error={err('orderType')}>
+          <Field label="Assigned To" hint="From the bid" htmlFor="order-owner">
+            <input id="order-owner" className="form-control" value={bid.assignedTo || UNASSIGNED} readOnly />
+          </Field>
+
+          <Field label="Methodology" required htmlFor="order-type" error={err('orderType')}>
             <select
               id="order-type"
               className={`form-control ${err('orderType') ? 'is-invalid' : ''}`}
@@ -328,67 +187,111 @@ export default function RaiseOrderForm({ bid, specs, blocked, blockedNote, formR
             </select>
           </Field>
           {form.orderType === ORDER_TYPE_OTHERS ? (
-            <Field label="Methodology details" required htmlFor="order-methodology" error={err('methodology')}>
+            <Field label="Other methodology" required htmlFor="order-methodology" error={err('methodology')}>
               <AutoTextarea
                 id="order-methodology"
                 className={`form-control ${err('methodology') ? 'is-invalid' : ''}`}
-                rows={2}
-                placeholder="Describe the methodology, e.g. CATI with online recruitment"
+                rows={1}
+                placeholder="e.g. CATI with online recruitment"
                 value={form.methodology}
                 onChange={(e) => set({ methodology: e.target.value })}
               />
             </Field>
           ) : null}
 
-          <Field label="Final CPI" required hint="Starts at the bid CPI; change it to the agreed CPI">
+          <div className="form-row">
+            <div className="col-sm-6">
+              <Field label="Currency" required htmlFor="order-currency" error={err('currency')}>
+                <select
+                  id="order-currency"
+                  className={`form-control ${err('currency') ? 'is-invalid' : ''}`}
+                  value={form.currency}
+                  onChange={(e) => changeCurrency(e.target.value)}
+                >
+                  {ORDER_CURRENCIES.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+            {form.currency === CURRENCY_OTHERS ? (
+              <div className="col-sm-6">
+                <Field label="Other currency" required htmlFor="order-currency-other" error={err('currencyOther')}>
+                  <input
+                    id="order-currency-other"
+                    className={`form-control ${err('currencyOther') ? 'is-invalid' : ''}`}
+                    placeholder="e.g. AED"
+                    maxLength={20}
+                    value={form.currencyOther}
+                    onChange={(e) => set({ currencyOther: e.target.value })}
+                  />
+                </Field>
+              </div>
+            ) : null}
+          </div>
+          {foreign ? (
+            <Field label="Exchange rate" required hint="The bid is in USD" htmlFor="order-fx" error={err('fxRate')}>
+              <div className="input-group dx-bid-fx-input">
+                <div className="input-group-prepend">
+                  <span className="input-group-text">1 USD =</span>
+                </div>
+                <input
+                  id="order-fx"
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  step="any"
+                  className={`form-control ${err('fxRate') ? 'is-invalid' : ''}`}
+                  value={form.fxRate}
+                  onChange={(e) => set({ fxRate: e.target.value })}
+                />
+                <div className="input-group-append">
+                  <span className="input-group-text">{currency || '—'}</span>
+                </div>
+              </div>
+            </Field>
+          ) : null}
+
+          <Field label="Final N and CPI" required hint="Start from the bid; change them to what was agreed">
             <div className="table-responsive">
               <table className="table table-sm table-bordered dx-table mb-0 dx-bid-final-cpi">
                 <thead>
                   <tr>
                     <th scope="col">Mkt</th>
-                    <th scope="col" className="text-right">
-                      N
-                    </th>
-                    <th scope="col" className="text-right">
-                      Bid CPI
-                    </th>
-                    <th scope="col">Final CPI (USD)</th>
+                    <th scope="col">Final N</th>
+                    <th scope="col">Final CPI{currency ? ` (${currency})` : ''}</th>
                   </tr>
                 </thead>
                 {groups.map((g) => (
                   <tbody key={g.id}>
                     {multi ? (
                       <tr className="dx-bid-market-head">
-                        <th scope="rowgroup" colSpan={4}>
+                        <th scope="rowgroup" colSpan={3}>
                           {g.label || 'Target group'}
                         </th>
                       </tr>
                     ) : null}
                     {g.markets.map((m) => {
-                      const key = finalCpiKey(g.id, m.code);
-                      const message = err(`cpi:${key}`);
+                      const line = lines.get(lineKey(g.id, m.code));
+                      const where = `in ${countryName(m.code)}${multi ? ` for ${g.label || 'target group'}` : ''}`;
                       return (
                         <tr key={m.code}>
                           <td title={countryName(m.code)}>{m.code}</td>
-                          <td className="text-right">{show(m.n)}</td>
-                          <td className="text-right text-muted">{Number.isFinite(m.cpi) ? formatUsd(m.cpi) : '—'}</td>
                           <td>
-                            <div className="input-group input-group-sm">
-                              <div className="input-group-prepend">
-                                <span className="input-group-text">$</span>
-                              </div>
-                              <input
-                                type="number"
-                                inputMode="decimal"
-                                min={0}
-                                step="0.01"
-                                className={`form-control ${message ? 'is-invalid' : ''}`}
-                                value={form.finalCpi[key] ?? ''}
-                                onChange={(e) => setCpi(key, e.target.value)}
-                                aria-label={`Final CPI in ${countryName(m.code)}${multi ? ` for ${g.label || 'target group'}` : ''}`}
-                              />
+                            {lineInput(line, 'n', `Final N ${where}`, { inputMode: 'numeric', step: 1 })}
+                            <div className="dx-bid-cpi-hint">Bid: {Number.isFinite(line.bidN) ? line.bidN.toLocaleString('en-US') : '—'}</div>
+                          </td>
+                          <td>
+                            <div className="dx-bid-money-input">
+                              <span aria-hidden="true">{currencyPrefix(currency).trim()}</span>
+                              <div>{lineInput(line, 'cpi', `Final CPI ${where}`, { inputMode: 'decimal', step: '0.01' })}</div>
                             </div>
-                            {message ? <div className="invalid-feedback d-block">{message}</div> : null}
+                            <div className="dx-bid-cpi-hint">
+                              Bid: {Number.isFinite(line.bidCpi) ? formatMoney(line.bidCpi, currency) : '—'}
+                              {foreign && Number.isFinite(m.cpi) ? ` (${formatUsd(m.cpi)})` : ''}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -399,54 +302,49 @@ export default function RaiseOrderForm({ bid, specs, blocked, blockedNote, formR
             </div>
           </Field>
 
-          <Field label="GM" required hint="Gross margin of the order" htmlFor="order-gm" error={err('gm')}>
-            <div className="input-group dx-bid-gm-input">
-              <input
-                id="order-gm"
-                type="number"
-                inputMode="decimal"
-                min={0}
-                max={100}
-                step="any"
-                className={`form-control ${err('gm') ? 'is-invalid' : ''}`}
-                placeholder="e.g. 35"
-                value={form.gm}
-                onChange={(e) => set({ gm: e.target.value })}
-              />
-              <div className="input-group-append">
-                <span className="input-group-text">%</span>
-              </div>
-            </div>
-          </Field>
-
           <dl className="dx-bid-order-value" aria-live="polite">
             <div className="dx-bid-order-value-main">
-              <dt>Order value (USD)</dt>
-              <dd>{formatUsd(pricing.value)}</dd>
+              <dt>Order value{currency ? ` (${currency})` : ''}</dt>
+              <dd>{priced ? formatMoney(pricing.value, currency) : '—'}</dd>
             </div>
-            <div>
-              <dt>Bid value</dt>
-              <dd>
-                {formatUsd(pricing.bidValue)}
-                {Math.abs(pricing.value - pricing.bidValue) >= 0.005 ? <span className="dx-bid-order-value-diff"> ({signedUsd(pricing.value - pricing.bidValue)})</span> : null}
-              </dd>
-            </div>
-            {services > 0 ? (
+            {priced ? (
+              <>
+                {foreign ? (
+                  <div>
+                    <dt>In USD, at 1 USD = {orderRate(form)}</dt>
+                    <dd>{formatUsd(pricing.valueUsd)}</dd>
+                  </div>
+                ) : null}
+                <div>
+                  <dt>Bid value</dt>
+                  <dd>
+                    {formatMoney(pricing.bidValue, currency)}
+                    {Math.abs(pricing.value - pricing.bidValue) >= 0.005 ? (
+                      <span className="dx-bid-order-value-diff"> ({signedMoney(pricing.value - pricing.bidValue, currency)})</span>
+                    ) : null}
+                  </dd>
+                </div>
+                {pricing.services > 0 ? (
+                  <div>
+                    <dt>Includes additional services</dt>
+                    <dd>{formatMoney(pricing.services, currency)}</dd>
+                  </div>
+                ) : null}
+              </>
+            ) : (
               <div>
-                <dt>Includes additional services</dt>
-                <dd>{formatUsd(services)}</dd>
+                <dt>{errors.fxRate ? 'Enter the exchange rate to see the order value.' : 'Enter N and CPI for every market to see the order value.'}</dt>
               </div>
-            ) : null}
-            <div>
-              <dt>GM</dt>
-              <dd>{pricing.gmAmount !== null ? `${formatUsd(pricing.gmAmount)} (${pricing.gmPercent}%)` : '—'}</dd>
-            </div>
+            )}
           </dl>
         </fieldset>
 
-        {!blocked && below ? <ApprovalPanel bid={bid} value={pricing.value} priced={priced} onBidChange={onBidChange} /> : null}
+        {!blocked && priced && belowMinimum(pricing.valueUsd) ? <OrderApproval bid={bid} value={pricing.valueUsd} onBidChange={onBidChange} /> : null}
 
         <fieldset disabled={blocked || raising} className="dx-bid-fieldset">
+          <Field label="Documents" hint="Screener, questionnaire, project brief or any other document">
+            <OrderDocuments value={documents} onChange={setDocuments} disabled={blocked || raising} />
+          </Field>
           <Field label="Notes for PM" htmlFor="order-notes" hint="Optional">
             <AutoTextarea
               id="order-notes"
@@ -458,12 +356,7 @@ export default function RaiseOrderForm({ bid, specs, blocked, blockedNote, formR
             />
           </Field>
         </fieldset>
-        <button
-          type="submit"
-          className="btn btn-primary rounded-pill px-3"
-          disabled={blocked || raising || !allowed}
-          title={blocked ? 'Complete and save the specs first' : !allowed ? `Orders below ${MIN} need an approved request` : undefined}
-        >
+        <button type="submit" className="btn btn-primary rounded-pill px-3" disabled={blocked || raising || (priced && !allowed)} title={submitTitle}>
           {raising ? <ButtonSpinner /> : null}
           Raise Order
         </button>

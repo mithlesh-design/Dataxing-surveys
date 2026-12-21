@@ -42,8 +42,9 @@ export default function useOrderList({ exportColumns }) {
 
   const reload = useCallback(() => setReloadKey((k) => k + 1), []);
 
-  const apply = () => {
-    setApplied({ ...draft });
+  const apply = (values) => {
+    setDraft(values);
+    setApplied({ ...values });
     setPage(1);
     reload();
   };

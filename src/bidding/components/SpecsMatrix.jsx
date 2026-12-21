@@ -3,7 +3,20 @@ import { COUNTRIES, countryName } from '../../data/constants';
 import { selectPortalProps, selectStyles } from '../../components/ui/FormBits';
 import { formatUsd } from '../format';
 import AutoTextarea from './AutoTextarea';
-import { SPEC_ROWS, customRowType, hasPricingRows, lineTotal, newMarket, quotedServices, sampleTotal, subtotal, suggestedCpiFor } from '../specs';
+import SegmentChecks from './SegmentChecks';
+import {
+  SPEC_ROWS,
+  allocatedN,
+  customRowType,
+  hasPricingRows,
+  lineTotal,
+  newMarket,
+  quotedServices,
+  rateFor,
+  sampleTotal,
+  splitOverallN,
+  subtotal,
+} from '../specs';
 
 const MARKET_OPTIONS = COUNTRIES.map((c) => ({ value: c.code, label: `${c.name} (${c.code})` }));
 const OPTION_BY_CODE = Object.fromEntries(MARKET_OPTIONS.map((o) => [o.value, o]));
@@ -12,6 +25,7 @@ const NUMBER_FIELDS = {
   loi: { min: 1, step: 1, suffix: 'min', placeholder: 'e.g. 15' },
   ir: { min: 0, step: 'any', suffix: '%', placeholder: 'e.g. 40' },
   n: { min: 1, step: 1, suffix: '', placeholder: 'e.g. 500' },
+  overallN: { min: 1, step: 1, suffix: '', placeholder: 'e.g. 1000' },
 };
 
 // Input settings per custom row type.
@@ -69,7 +83,7 @@ function RowHead({ id, label, hint, checked, onCheck, checkable = true, classNam
 
 /**
  * Editable feasibility / pricing matrix: one column per target group.
- * LOI, IR and markets are set per target group. Each selected market adds its own N and CPI rows; CPI is
+ * Audience (B2B / B2C / both), LOI, IR, markets and an optional overall N are set per target group. Each selected market adds its own N and CPI rows; CPI is
  * suggested from the assigned rate card until it is typed over. Custom rows ("Add Row") follow, then totals.
  */
 export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, onRemoveRow, disabled = false }) {
@@ -117,7 +131,8 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, o
   };
 
   const cpiCell = (col, market) => {
-    const suggested = suggestedCpiFor(col, specs);
+    const rate = rateFor(col, specs);
+    const suggested = rate ? rate.cpi : null;
     const message = err(col, `cpi:${market.code}`);
     const value = market.cpiManual ? market.cpi : suggested === null ? '' : String(suggested);
     let hint;
@@ -135,7 +150,7 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, o
           ) : null}
         </>
       );
-    } else if (suggested !== null) hint = 'From rate card';
+    } else if (rate) hint = col.segments.length > 1 ? `From rate card (${rate.segment} rate, the higher one)` : 'From rate card';
     else if (col.loi && col.ir) hint = 'Outside the rate card, enter a CPI';
     else hint = 'Enter LOI and IR for a suggestion';
     return (
@@ -158,6 +173,71 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, o
         </div>
         <CellError message={message} />
         <div className="dx-bid-cpi-hint">{hint}</div>
+      </>
+    );
+  };
+
+  const segmentsCell = (col) => (
+    <>
+      <SegmentChecks
+        id={`spec-segments-${col.id}`}
+        value={col.segments}
+        onChange={(segments) => setColumn(col.id, { segments })}
+        disabled={disabled}
+        label={`Target audience of ${col.label || 'target group'}`}
+      />
+      <CellError message={err(col, 'segments')} />
+    </>
+  );
+
+  // Overall sample with how much of it the markets below already cover.
+  const overallCell = (col) => {
+    const message = err(col, 'overallN');
+    const allocated = allocatedN(col);
+    const overall = Number(col.overallN);
+    const fmt = (v) => v.toLocaleString('en-US');
+    let hint = null;
+    if (!String(col.overallN).trim()) {
+      if (allocated) {
+        hint = (
+          <button type="button" className="btn btn-link p-0 dx-bid-cpi-reset" onClick={() => setColumn(col.id, { overallN: String(allocated) })}>
+            use the market total ({fmt(allocated)})
+          </button>
+        );
+      }
+    } else if (!message || allocated !== overall) {
+      const left = overall - allocated;
+      const split = left !== 0 ? splitOverallN(col) : null;
+      let text = 'Select markets to split it';
+      if (col.markets.length) text = left === 0 ? 'Fully split over the markets' : left > 0 ? `${fmt(left)} left to split` : `Markets are ${fmt(-left)} over`;
+      hint = Number.isFinite(left) ? (
+        <>
+          <span className={col.markets.length && left !== 0 ? 'text-danger' : ''}>{text}</span>
+          {split ? (
+            <>
+              {' · '}
+              <button
+                type="button"
+                className="btn btn-link p-0 dx-bid-cpi-reset"
+                onClick={() => setColumn(col.id, { markets: col.markets.map((m) => (split[m.code] ? { ...m, n: split[m.code] } : m)) })}
+              >
+                split evenly
+              </button>
+            </>
+          ) : null}
+        </>
+      ) : null;
+    }
+    return (
+      <>
+        {numberInput({
+          value: col.overallN,
+          onValue: (v) => setColumn(col.id, { overallN: v }),
+          field: 'overallN',
+          label: `Overall N for ${col.label || 'target group'}`,
+          message,
+        })}
+        {hint ? <div className="dx-bid-cpi-hint">{hint}</div> : null}
       </>
     );
   };
@@ -314,6 +394,12 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, o
           </tr>
         </thead>
         <tbody>
+          <tr>
+            <RowHead label={SPEC_ROWS.segments.label} hint={SPEC_ROWS.segments.hint} checkable={false} />
+            {specs.columns.map((col) => (
+              <td key={col.id}>{segmentsCell(col)}</td>
+            ))}
+          </tr>
           {['loi', 'ir'].map((key) => (
             <tr key={key}>
               <RowHead
@@ -347,6 +433,13 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, o
             />
             {specs.columns.map((col) => (
               <td key={col.id}>{marketsCell(col)}</td>
+            ))}
+          </tr>
+
+          <tr>
+            <RowHead label={SPEC_ROWS.overallN.label} hint={SPEC_ROWS.overallN.hint} checkable={false} />
+            {specs.columns.map((col) => (
+              <td key={col.id}>{overallCell(col)}</td>
             ))}
           </tr>
 

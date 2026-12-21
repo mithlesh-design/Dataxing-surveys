@@ -2,12 +2,50 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import Icon from '../../components/Icons';
 import { PM_NAMES } from '../../data/constants';
+import { pmEmail } from '../../data/users';
 import { useApp } from '../../context/AppContext';
 import { formatDateTime } from '../../utils/format';
 import { biddingApi } from '../../bidding/api/biddingApi';
 import { UNASSIGNED } from '../../bidding/constants';
 import { ASSIGN_TARGET_LABEL, ORDER_STATUS_BADGE, assignmentTime, durationLabel } from '../../bidding/orders';
 import { createSurveyPath, surveyPath } from '../../utils/routes';
+
+// Who the order targets: its audiences with their devices. LOI and IR are shown once when every audience shares
+// them, and in a table against each audience when they differ.
+export function Targeting({ targeting }) {
+  const { audiences, groups, loi, ir, perAudience, device } = targeting;
+  const shared = [loi && `LOI ${loi}`, ir && `IR ${ir}`].filter(Boolean).join(' · ');
+  return (
+    <>
+      {perAudience ? (
+        <table className="dx-ord-audiences">
+          <thead>
+            <tr>
+              <th scope="col">Audience</th>
+              {loi ? null : <th scope="col">LOI</th>}
+              {ir ? null : <th scope="col">IR</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {audiences.map((a, i) => (
+              <tr key={i}>
+                <td title={a.label}>{a.label || '—'}</td>
+                {loi ? null : <td className="text-nowrap">{a.loi || '—'}</td>}
+                {ir ? null : <td className="text-nowrap">{a.ir || '—'}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <div className="dx-ord-target" title={groups.join('\n')}>
+          {groups.join(' · ') || '—'}
+        </div>
+      )}
+      {shared ? <div className="dx-bid-subnote">{shared}</div> : null}
+      {device ? <div className="dx-bid-subnote">{device}</div> : null}
+    </>
+  );
+}
 
 export function OrderStatusBadge({ status }) {
   return <span className={`badge ${ORDER_STATUS_BADGE[status] || 'badge-secondary'} dx-ord-status`}>{status}</span>;
@@ -42,7 +80,8 @@ export function PmAssignSelect({ order, onChanged, id, className = '' }) {
         const firstTime = !order.firstAssignedAt && Number.isFinite(saved.assignDurationMs);
         message = `${order.projectId} assigned to ${pm}.${firstTime ? ` Time to assign: ${durationLabel(saved.assignDurationMs)}.` : ''}`;
       }
-      toast('success', message);
+      if (pm) message += ` An email with the order details goes to ${pmEmail(pm)}.`;
+      toast('success', message, { timeout: 6000 });
       onChanged(saved);
     } catch (err) {
       toast('error', `Could not update the assignment: ${err.message}`);
@@ -73,20 +112,26 @@ export function PmAssignSelect({ order, onChanged, id, className = '' }) {
 
 /**
  * Project step of an order: once a PM has it, "Create Project" opens Surveys > Create Survey prefilled from the
- * order (Project ID, PM, client, IR, LOI, CPI, currency and markets, all editable). After that it links to the
- * project.
+ * order (Project ID, PM, client, IR, LOI, CPI, currency and markets, all editable). An order has one project:
+ * once it is created the button is greyed out, next to the link to the project.
  */
-export function ProjectAction({ order, block = false }) {
+export function ProjectAction({ order }) {
   if (order.project) {
     return (
-      <Link
-        to={surveyPath(order.project.surveyId, 'overview')}
-        className={`dx-ord-project-link ${block ? 'd-inline-flex' : ''}`}
-        title={`Open project ${order.project.projectName}`}
-      >
-        <Icon name="assignment" size={14} />
-        {order.project.projectId}
-      </Link>
+      <>
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm dx-ord-project-btn"
+          disabled
+          title={`Project ${order.project.projectId} was already created from this order`}
+        >
+          Create Project
+        </button>
+        <Link to={surveyPath(order.project.surveyId, 'overview')} className="dx-ord-project-link" title={`Open project ${order.project.projectName}`}>
+          <Icon name="assignment" size={14} />
+          {order.project.projectId}
+        </Link>
+      </>
     );
   }
   if (!order.pmName) return null;

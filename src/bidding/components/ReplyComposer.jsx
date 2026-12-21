@@ -8,6 +8,7 @@ import { BID_STATUS, BIDS_INBOX, BIDS_INBOX_NAME } from '../constants';
 import { emailListError, outgoingCc, parseEmailList } from '../format';
 import { buildEmailContent, buildQuoteSubject, htmlToText, placeQuote, quoteHtml, subjectCore } from '../quoteEmail';
 import { COMPOSE_MODES, buildReply, canReplyAll, isReplyDirty } from '../reply';
+import EmailFrame from './EmailFrame';
 import RichTextEditor from './RichTextEditor';
 import SalesCcField from './SalesCcField';
 
@@ -22,15 +23,9 @@ const validate = (reply) => {
   return errors;
 };
 
-// The email exactly as the client receives it, rendered in a sandboxed frame (no scripts).
+// The email exactly as the client receives it.
 function EmailPreview({ reply, subject }) {
-  const frame = useRef(null);
-  const [height, setHeight] = useState(420);
   const { html } = buildEmailContent(reply.body, subject);
-  const fit = () => {
-    const doc = frame.current?.contentDocument;
-    if (doc) setHeight(doc.documentElement.scrollHeight + 2);
-  };
   return (
     <div className="dx-bid-preview">
       <dl className="dx-bid-mail-meta dx-bid-preview-meta">
@@ -47,7 +42,7 @@ function EmailPreview({ reply, subject }) {
           <dt>Subject:</dt> <dd className="font-weight-bold">{subject || '—'}</dd>
         </div>
       </dl>
-      <iframe ref={frame} title="Email preview" className="dx-bid-preview-frame" sandbox="allow-same-origin" srcDoc={html} style={{ height }} onLoad={fit} />
+      <EmailFrame html={html} title="Email preview" />
     </div>
   );
 }

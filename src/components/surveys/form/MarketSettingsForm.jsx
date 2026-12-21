@@ -1,11 +1,10 @@
 import { useState } from 'react';
-import Select from 'react-select';
+import { Link } from 'react-router-dom';
 import { isPanelCountry } from '../../../data/constants';
-import { Check, Field, RadioGroup, selectPortalProps, selectStyles } from '../../ui/FormBits';
+import { Check, Field } from '../../ui/FormBits';
 import { parseUrlList } from '../../../utils/csv';
+import { PreScreenFields } from './PanelLaunchForm';
 import { isHttpUrl } from './validation';
-
-const SMS_MAX = 30;
 
 function LinksCsvInput({ id, label, required, fileName, count, error, help, onLoad, onClear }) {
   const [parseError, setParseError] = useState('');
@@ -51,12 +50,14 @@ function LinksCsvInput({ id, label, required, fileName, count, error, help, onLo
   );
 }
 
-// Per-market settings (panel markets get the full DataXing panel config). Identity, quota and status
-// are rendered by MarketsEditor's market header.
-export default function MarketSettingsForm({ f, child, options }) {
+/**
+ * Per-market settings: the survey links, plus pre-screening for external markets. Panel markets have their panel
+ * launch settings (SMS / WhatsApp, points, DX Quota, Send Survey...) on their Schedule page, `schedulePath` once the
+ * market is saved. Identity, quota and status are rendered by MarketsEditor's market header.
+ */
+export default function MarketSettingsForm({ f, child, options, schedulePath = '' }) {
   const { setChild, err, touch } = f;
   const code = child.code;
-  const panel = isPanelCountry(code);
   const p = (k) => `child.${code}.${k}`;
   const update = (patch) => setChild(code, patch);
   const inputCls = (k) => `form-control ${err(p(k)) ? 'is-invalid' : ''}`;
@@ -68,39 +69,6 @@ export default function MarketSettingsForm({ f, child, options }) {
     onBlur: () => touch(p(k)),
     ...extra,
   });
-
-  const questionOptions = options.prescreenQuestions.map((q) => ({ value: q.id, label: `${q.text} · ${q.type}` }));
-
-  const preScreen = (
-    <>
-      <Check
-        id={`ct-${code}-preScreen`}
-        label="Add pre screening questions"
-        checked={child.preScreen}
-        onChange={(v) => update({ preScreen: v })}
-        labelClassName="dx-strong-label"
-        className="d-flex mb-2"
-      />
-      {child.preScreen ? (
-        <Field label="Pre Screen Questions" htmlFor={`ct-${code}-pq`} error={err(p('preScreenQuestionIds'))}>
-          <Select
-            inputId={`ct-${code}-pq`}
-            isMulti
-            options={questionOptions}
-            value={questionOptions.filter((o) => child.preScreenQuestionIds.includes(o.value))}
-            onChange={(list) => {
-              update({ preScreenQuestionIds: (list || []).map((o) => o.value) });
-              touch(p('preScreenQuestionIds'));
-            }}
-            onBlur={() => touch(p('preScreenQuestionIds'))}
-            placeholder="Select..."
-            styles={selectStyles(!!err(p('preScreenQuestionIds')))}
-            {...selectPortalProps}
-          />
-        </Field>
-      ) : null}
-    </>
-  );
 
   const links = (
     <>
@@ -147,102 +115,24 @@ export default function MarketSettingsForm({ f, child, options }) {
     </>
   );
 
-  if (!panel) {
+  if (!isPanelCountry(code)) {
     return (
       <div className="dx-form-tab">
         {links}
-        {preScreen}
+        <PreScreenFields f={f} child={child} options={options} />
       </div>
     );
   }
 
   return (
     <div className="dx-form-tab">
-      <Field label="SMS/WhatsApp Name" required htmlFor={`ct-${code}-smsName`} error={err(p('smsName'))}>
-        <input {...text('smsName')} placeholder={`Max ${SMS_MAX} characters`} maxLength={SMS_MAX} />
-        <small className={`dx-counter ${child.smsName.length >= SMS_MAX ? 'text-danger' : ''}`}>
-          {child.smsName.length}/{SMS_MAX}
-        </small>
-      </Field>
-      <div className="dx-preview mb-3">
-        <strong>WhatsApp preview:</strong> Hi {'{{userName}}'}, we have a new survey <strong>{child.smsName || '...'}</strong> for you. Click the
-        link to participate.
-      </div>
-
-      {preScreen}
-
-      <div className="form-row">
-        <Field label="Point Allocation" required className="col-md-6">
-          <RadioGroup
-            name={`pointAlloc-${code}`}
-            options={['Manual', 'Auto']}
-            value={child.pointAllocation}
-            onChange={(v) => update({ pointAllocation: v })}
-          />
-        </Field>
-      </div>
-
-      <div className="form-row">
-        <Field label="DX Quota" htmlFor={`ct-${code}-dxQuotaEnabled`} className="col-md-6">
-          <div className="dx-check d-flex mt-1">
-            <input
-              id={`ct-${code}-dxQuotaEnabled`}
-              type="checkbox"
-              checked={child.dxQuotaEnabled}
-              onChange={(e) => update({ dxQuotaEnabled: e.target.checked })}
-              aria-label="Enable DX Quota"
-            />
-          </div>
-        </Field>
-        <Field label="Send Survey" required className="col-md-6" error={err(p('sendSurvey'))}>
-          <div className="dx-check-row">
-            {[
-              ['email', 'Email'],
-              ['sms', 'SMS'],
-              ['whatsapp', 'WhatsApp'],
-            ].map(([k, label]) => (
-              <Check
-                key={k}
-                id={`ct-${code}-send-${k}`}
-                label={label}
-                checked={child.sendSurvey[k]}
-                onChange={(v) => {
-                  update({ sendSurvey: { ...child.sendSurvey, [k]: v } });
-                  touch(p('sendSurvey'));
-                }}
-              />
-            ))}
-          </div>
-        </Field>
-      </div>
-
-      <div className="form-row">
-        <Field label="DX Quota" htmlFor={`ct-${code}-dxQuota`} error={err(p('dxQuota'))} className="col-md-6">
-          <input {...text('dxQuota')} inputMode="numeric" placeholder="Enter here" disabled={!child.dxQuotaEnabled} />
-        </Field>
-      </div>
-
-      <div className="form-row">
-        <Field label="Complete Points" required htmlFor={`ct-${code}-completePoints`} error={err(p('completePoints'))} className="col-md-6">
-          <input {...text('completePoints')} inputMode="numeric" placeholder="Enter here" />
-        </Field>
-        <Field label="Terminate Points" required htmlFor={`ct-${code}-terminatePoints`} error={err(p('terminatePoints'))} className="col-md-6">
-          <input {...text('terminatePoints')} inputMode="numeric" placeholder="Enter here" />
-        </Field>
-      </div>
-      <div className="form-row">
-        <Field label="Over Quota Points" required htmlFor={`ct-${code}-overQuotaPoints`} error={err(p('overQuotaPoints'))} className="col-md-6">
-          <input {...text('overQuotaPoints')} inputMode="numeric" placeholder="Enter here" />
-        </Field>
-      </div>
-
-      <Field label="Disclaimer" htmlFor={`ct-${code}-disclaimer`}>
-        <textarea {...text('disclaimer')} rows={4} placeholder="Please enter" />
-      </Field>
-
-      <Check id={`ct-${code}-verisoul`} label="Verisoul" checked={child.verisoul} onChange={(v) => update({ verisoul: v })} className="d-flex mb-3" />
-
       {links}
+      <Check id={`ct-${code}-verisoul`} label="Verisoul" checked={child.verisoul} onChange={(v) => update({ verisoul: v })} className="d-flex mb-3" />
+      <div className="alert alert-light border small mb-3">
+        Panel launch settings (SMS/WhatsApp name, pre-screening, points, DX Quota, Send Survey, disclaimer) are on this market&apos;s{' '}
+        {schedulePath ? <Link to={schedulePath}>Schedule page</Link> : <strong>Schedule page</strong>}
+        {schedulePath ? '.' : ', available once the project is created.'}
+      </div>
     </div>
   );
 }

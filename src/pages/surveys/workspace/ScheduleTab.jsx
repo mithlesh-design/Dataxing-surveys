@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import Icon from '../../../components/Icons';
+import SaveBar from '../../../components/ui/SaveBar';
 import { ButtonSpinner } from '../../../components/ui/States';
+import PanelLaunchForm from '../../../components/surveys/form/PanelLaunchForm';
 import { audienceLabel, emailScheduleStatus, surveyApi } from '../../../api/surveyApi';
 import { PANEL_COUNTRY_CODES, countryName, isPanelCountry } from '../../../data/constants';
 import { useApp } from '../../../context/AppContext';
@@ -9,9 +11,10 @@ import { formatDateTime } from '../../../utils/format';
 
 const STATUS_BADGE = { Scheduled: 'badge-info', Sent: 'badge-success', Cancelled: 'badge-secondary' };
 
-// Child project only: email templates and scheduled email invites to this market's DataXing panelists.
+// Child project only: how the survey goes out to this market's DataXing panelists: the panel launch settings
+// (part of the draft shared with Setup and Markets), email templates and scheduled email invites.
 export default function ScheduleTab() {
-  const { survey, child, reload, basePath } = useOutletContext();
+  const { survey, child, reload, basePath, draft, options, saveDraft, discardDraft, showErrors, saving } = useOutletContext();
   const { toast, confirm, currentUser } = useApp();
   const [busy, setBusy] = useState(null);
 
@@ -33,6 +36,7 @@ export default function ScheduleTab() {
   const activeTemplates = templates.filter((t) => t.active);
   const schedules = survey.emailSchedules.filter((e) => e.code === child.code).sort((a, b) => (a.sendAt < b.sendAt ? 1 : -1));
   const emailOn = !!child.sendSurvey?.email;
+  const draftChild = draft.form?.children.find((c) => c.code === child.code);
   const canSchedule = emailOn && activeTemplates.length > 0;
   const pendingFor = (t) => schedules.filter((e) => e.templateId === t.id && emailScheduleStatus(e) === 'Scheduled').length;
 
@@ -87,19 +91,29 @@ export default function ScheduleTab() {
   };
 
   let scheduleHint = '';
-  if (!emailOn) scheduleHint = 'Turn on Email for this market first.';
+  if (!emailOn) scheduleHint = 'Turn on Email under Panel launch and save first.';
   else if (!activeTemplates.length) scheduleHint = 'Create an active email template first.';
 
   return (
     <>
+      {draft.serverError ? (
+        <div className="alert alert-danger" role="alert">
+          {draft.serverError.message}
+        </div>
+      ) : null}
+      {draftChild ? (
+        <div className="card dx-inner-card mb-4">
+          <div className="card-body">
+            <h6 className="dx-section-title mb-1">Panel launch</h6>
+            <p className="text-muted small">How the survey is sent to {countryName(child.code)} panelists, and the points they get for it.</p>
+            <PanelLaunchForm f={draft} child={draftChild} options={options} />
+          </div>
+        </div>
+      ) : null}
+
       {!emailOn ? (
-        <div className="alert alert-warning d-flex justify-content-between align-items-center flex-wrap" role="alert">
-          <span className="mr-3">
-            Email is not enabled for {child.code}, so emails cannot be scheduled. Turn it on under <strong>Markets › Send Survey</strong>.
-          </span>
-          <Link to={`${basePath}/markets`} className="btn btn-outline-dark btn-sm">
-            Open Markets
-          </Link>
+        <div className="alert alert-warning" role="alert">
+          Email is not enabled for {child.code}, so emails cannot be scheduled. Tick Email under <strong>Panel launch › Send Survey</strong> and save.
         </div>
       ) : null}
 
@@ -248,6 +262,14 @@ export default function ScheduleTab() {
           </div>
         </div>
       </div>
+      <SaveBar
+        dirty={draft.dirty}
+        saving={saving}
+        errorCount={draft.validation.count}
+        onSave={saveDraft}
+        onDiscard={discardDraft}
+        onShowErrors={showErrors}
+      />
     </>
   );
 }

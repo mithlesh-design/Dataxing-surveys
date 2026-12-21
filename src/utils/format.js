@@ -16,6 +16,13 @@ export const toYmd = (value) => {
 
 export const todayYmd = () => toYmd(new Date());
 
+// "2026-12-17" + 2 months -> "2027-02-17". A day the target month does not have becomes its last day.
+export const addMonths = (ymd, months) => {
+  const d = parseYmd(ymd);
+  const lastDay = new Date(d.getFullYear(), d.getMonth() + months + 1, 0).getDate();
+  return toYmd(new Date(d.getFullYear(), d.getMonth() + months, Math.min(d.getDate(), lastDay)));
+};
+
 // Value for <input type="datetime-local">: local "YYYY-MM-DDTHH:mm".
 export const toDateTimeInput = (value) => {
   const d = toDate(value);

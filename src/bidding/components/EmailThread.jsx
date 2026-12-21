@@ -3,7 +3,7 @@ import Icon from '../../components/Icons';
 import { formatDateTime } from '../../utils/format';
 import { BIDS_INBOX } from '../constants';
 import { formatBytes, initials } from '../format';
-import { sanitizeEmailHtml } from '../quoteEmail';
+import { quoteRef, sanitizeEmailHtml } from '../quoteEmail';
 
 // HTML emails are shown sanitised; older emails that only have plain text keep their line breaks.
 function MessageBody({ message }) {
@@ -12,7 +12,7 @@ function MessageBody({ message }) {
   return <div className="dx-bid-mail-body dx-bid-mail-html" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
-function Message({ message, onForward }) {
+function Message({ message, isNew, onForward }) {
   const out = message.direction === 'out';
   return (
     <article className={`dx-bid-mail ${out ? 'dx-bid-mail-out' : ''}`}>
@@ -23,6 +23,7 @@ function Message({ message, onForward }) {
         <div className="dx-bid-mail-who">
           <div className="d-flex justify-content-between flex-wrap">
             <span>
+              {isNew ? <span className="badge badge-danger mr-1">New</span> : null}
               <strong>{message.from.name || message.from.email}</strong>
               {message.from.name && message.from.name !== message.from.email && (
                 <span className="text-muted"> &lt;{message.from.email}&gt;</span>
@@ -81,8 +82,8 @@ function Message({ message, onForward }) {
 }
 
 // The bid's email conversation as synced from the sales inbox, oldest first. `onForward(message)` adds a
-// Forward action to every email.
-export default function EmailThread({ bid, footer, onForward }) {
+// Forward action to every email; `newIds` are the client replies to mark as new.
+export default function EmailThread({ bid, footer, onForward, newIds = [] }) {
   return (
     <div className="card dx-inner-card mb-4">
       <div className="card-body">
@@ -92,11 +93,11 @@ export default function EmailThread({ bid, footer, onForward }) {
             {bid.subject}
           </h6>
           <small className="text-muted">
-            {bid.thread.length} message{bid.thread.length === 1 ? '' : 's'} &middot; {BIDS_INBOX}
+            {bid.thread.length} message{bid.thread.length === 1 ? '' : 's'} linked to {quoteRef(bid)} &middot; {BIDS_INBOX}
           </small>
         </div>
         {bid.thread.map((m) => (
-          <Message key={m.id} message={m} onForward={onForward} />
+          <Message key={m.id} message={m} isNew={newIds.includes(m.id)} onForward={onForward} />
         ))}
         {footer}
       </div>

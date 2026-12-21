@@ -9,7 +9,7 @@ import { durationLabel, orderTypeLabel } from '../orders';
 import { bidPath } from '../paths';
 import { orderPath } from '../../orders/paths';
 
-function AssignmentCell({ order, onChanged }) {
+function AssignmentCell({ order, readOnly, onChanged }) {
   const { toast, currentUser } = useApp();
   const [saving, setSaving] = useState(false);
   const change = async (e) => {
@@ -17,7 +17,7 @@ function AssignmentCell({ order, onChanged }) {
     setSaving(true);
     try {
       const saved = await biddingApi.assignOrder(order.id, pm, currentUser.name);
-      toast('success', pm ? `${order.projectId} assigned to ${pm}.` : `${order.projectId} is back in the ${PM_INBOX} queue.`);
+      toast('success', pm ? `${order.projectId} assigned to ${pm}, who gets an email about it.` : `${order.projectId} is back in the ${PM_INBOX} queue.`);
       onChanged(saved);
     } catch (err) {
       toast('error', `Could not update assignment: ${err.message}`);
@@ -33,7 +33,7 @@ function AssignmentCell({ order, onChanged }) {
           className="form-control form-control-sm dx-status-select"
           value={order.pmName || UNASSIGNED}
           onChange={change}
-          disabled={saving}
+          disabled={saving || readOnly}
           aria-label={`PM for ${order.projectId}`}
         >
           <option value={UNASSIGNED}>Unassigned</option>
@@ -48,7 +48,7 @@ function AssignmentCell({ order, onChanged }) {
 }
 
 // Preview of the PM team's order queue (every raised order). Rows of the current bid are highlighted.
-export default function OrderQueue({ orders, currentBidId, highlightId, onChanged }) {
+export default function OrderQueue({ orders, currentBidId, highlightId, readOnly = false, onChanged }) {
   if (!orders.length) return <p className="text-muted mb-0">No orders have been raised yet.</p>;
   return (
     <div className="table-responsive">
@@ -59,7 +59,7 @@ export default function OrderQueue({ orders, currentBidId, highlightId, onChange
             <th scope="col">Project ID</th>
             <th scope="col">Bid ID</th>
             <th scope="col">Client</th>
-            <th scope="col">Order Type</th>
+            <th scope="col">Methodology</th>
             <th scope="col" style={{ minWidth: 230 }}>
               Assignment
             </th>
@@ -86,7 +86,7 @@ export default function OrderQueue({ orders, currentBidId, highlightId, onChange
                 </span>
               </td>
               <td>
-                <AssignmentCell order={o} onChanged={onChanged} />
+                <AssignmentCell order={o} readOnly={readOnly} onChanged={onChanged} />
               </td>
               <td className="text-nowrap">{formatDateTime(o.receivedAt)}</td>
               <td className="text-nowrap">

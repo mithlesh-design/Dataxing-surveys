@@ -7,19 +7,23 @@
 import DOMPurify from 'dompurify';
 import { countryName } from '../data/constants';
 import { formatDateTime } from '../utils/format';
-import { deviceOption } from './constants';
-import { formatUsd } from './format';
-import { quotedServices, scopeRows, signedUsd } from './specs';
+import { devicesQuote, segmentLabel } from './constants';
+import { formatUsd, signedMoney } from './format';
+import { audiencesDiffer, quotedServices, scopeRows } from './specs';
 
 // ---------- subject ----------
 
 const PREFIX_RE = /^\s*(?:(?:re|fwd?)\s*:\s*)+/i;
-const SUFFIX_RE = /\s*\|\|\s*\(\s*DXQ-[^)]*\)\s*$/i;
+const SUFFIX_RE = /\s*\|\|\s*\(\s*DX[QD]-[^)]*\)\s*$/i;
 
-// The quote reference shown in subjects: the bid's DXQ- code (bid-007 -> DXQ-007 if a bid has no code).
-export const quoteRef = (bid) => bid.code || `DXQ-${String(bid.id).replace(/^\D+/, '')}`;
+// The reference shown in subjects: the bid's DXQ- code, plus the DXD- project IDs once orders are raised
+// ("DXQ-48213 / DXD-7192"). Client replies are linked back to the bid by it.
+export const quoteRef = (bid) => [bid.code, ...(bid.orders || []).map((o) => o.projectId)].join(' / ');
 
-// The subject without "Re:" / "Fwd:" prefixes (repeated ones too) and without a trailing "|| (DXQ-…)".
+// The DXQ- / DXD- IDs mentioned in a subject, upper-cased.
+export const refsInSubject = (subject) => (String(subject ?? '').match(/DX[QD]-\d+/gi) || []).map((r) => r.toUpperCase());
+
+// The subject without "Re:" / "Fwd:" prefixes (repeated ones too) and without the trailing "|| (DXQ-… / DXD-…)".
 export const subjectCore = (subject) => {
   let s = String(subject ?? '').trim();
   let prev;
@@ -32,7 +36,7 @@ export const subjectCore = (subject) => {
 
 /**
  * "Re: <subject> || (DXQ-12345)", or "Fwd: …" for a forward. Idempotent: existing prefixes and an existing
- * DXQ suffix are replaced, never repeated. Returns '' when nothing is left of the subject.
+ * reference are replaced, never repeated. Returns '' when nothing is left of the subject.
  */
 export const buildQuoteSubject = (subject, bid, { forward = false } = {}) => {
   const core = subjectCore(subject);
@@ -54,12 +58,12 @@ const P_STYLE = `margin:0 0 16px 0;${FONT}`;
 const HEAD_BG = '#FCE4D6';
 const TOTAL_BG = '#767171';
 
-const para = (html, extra = '') => `<p style="${P_STYLE}${extra}">${html}</p>`;
+export const para = (html, extra = '') => `<p style="${P_STYLE}${extra}">${html}</p>`;
 // 16px gap between tables (Outlook ignores table margins).
-const SPACER = '<p style="margin:0;font-size:16px;line-height:16px;mso-line-height-rule:exactly;">&nbsp;</p>';
+export const SPACER = '<p style="margin:0;font-size:16px;line-height:16px;mso-line-height-rule:exactly;">&nbsp;</p>';
 
 // One table cell. kind: 'head' (peach, bold), 'total' (dark grey, white bold) or a plain white cell.
-const cell = (html, { kind, colspan = 1, rowspan = 1 } = {}) => {
+export const cell = (html, { kind, colspan = 1, rowspan = 1 } = {}) => {
   const tag = kind === 'head' ? 'th' : 'td';
   const bg = kind === 'head' ? HEAD_BG : kind === 'total' ? TOTAL_BG : '#FFFFFF';
   const weight = kind === 'head' ? 'font-weight:bold;' : kind === 'total' ? 'font-weight:bold;color:#FFFFFF;' : '';
@@ -68,18 +72,19 @@ const cell = (html, { kind, colspan = 1, rowspan = 1 } = {}) => {
   return `<${tag}${span} align="center" valign="middle" bgcolor="${bg}" style="${style}">${html === '' ? '&nbsp;' : html}</${tag}>`;
 };
 
-const row = (cells) => `<tr>${cells.join('')}</tr>`;
+export const row = (cells) => `<tr>${cells.join('')}</tr>`;
 
-const table = (rows) =>
+export const table = (rows) =>
   `<table width="760" border="1" cellpadding="6" cellspacing="0" bgcolor="#FFFFFF" style="width:100%;max-width:760px;border-collapse:collapse;border:1px solid #000000;${FONT}">${rows.join('')}</table>`;
 
 // ---------- quote model ----------
 
-const range = (values) => {
-  const v = [...new Set(values.filter(Number.isFinite))].sort((a, b) => a - b);
-  if (!v.length) return '';
-  return v.length === 1 ? String(v[0]) : `${v[0]}–${v[v.length - 1]}`;
+const shared = (groups, key) => {
+  const value = groups.map((g) => g[key]).find(Number.isFinite);
+  return value === undefined ? '' : String(value);
 };
+
+const count = (n) => `N=${Number.isFinite(n) ? n.toLocaleString('en-US') : '—'}`;
 
 const joinList = (items) => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
 
@@ -93,6 +98,8 @@ const fieldworkLabel = (raw, word) => {
 /**
  * Everything the quote shows, from the specs. Target groups are quoted when at least one market has N and CPI;
  * each such market is one row of the sample table. Columns unticked in the matrix are left out.
+ * When the target groups have different IRs (or LOIs), `audiences` lists them per group for a table of their own
+ * and `ir` / `loi` are empty; otherwise the targeting line shows the one IR and LOI.
  * Returns null when nothing can be quoted.
  */
 export const quoteModel = (specs) => {
@@ -118,8 +125,10 @@ export const quoteModel = (specs) => {
     g.markets
       .filter((m) => m.total > 0)
       .forEach((m) => lines.push({ type: 'market', country: countryName(m.code), group: g.name, n: m.n, cpi: m.cpi, total: m.total }));
+    if (g.overallN && g.markets.length > 1 && inc.n !== false) lines.push({ type: 'overall', group: g.name, n: g.overallN, total: g.subtotal });
     g.adjustments.forEach((a) => lines.push({ type: 'adjustment', label: multi ? `${g.name}: ${a.label}` : a.label, amount: a.amount }));
   });
+  const perAudience = (inc.ir !== false && audiencesDiffer(groups, 'ir')) || (inc.loi !== false && audiencesDiffer(groups, 'loi'));
   const notes = groups.flatMap((g) => g.notes.filter((n) => n.include).map((n) => `${multi ? `${g.name}: ` : ''}${n.label}: ${n.value}`));
 
   const services = quotedServices(specs);
@@ -129,12 +138,15 @@ export const quoteModel = (specs) => {
 
   return {
     description: joinList(groups.map((g) => g.name)),
-    ir: inc.ir !== false ? range(groups.map((g) => g.ir)) : '',
-    loi: inc.loi !== false ? range(groups.map((g) => g.loi)) : '',
+    ir: inc.ir !== false && !perAudience ? shared(groups, 'ir') : '',
+    loi: inc.loi !== false && !perAudience ? shared(groups, 'loi') : '',
+    audiences: perAudience ? groups.map((g) => ({ name: g.name, segment: segmentLabel(g.segments), ir: g.ir, loi: g.loi })) : null,
+    showIr: inc.ir !== false,
+    showLoi: inc.loi !== false,
     columns,
     fwDays,
     fieldwork: fieldworkLabel(specs.fieldworkDays, 'days'),
-    deviceLine: deviceOption(specs.device).quote,
+    deviceLine: devicesQuote(specs.devices),
     lines,
     notes,
     sampleTotal: sample,
@@ -152,8 +164,23 @@ const targetingLine = (q) => {
   if (q.ir && q.loi) s += `, assuming the IR of ${escapeHtml(q.ir)}% along with LOI of ${escapeHtml(q.loi)} mins holds.`;
   else if (q.ir) s += `, assuming the IR of ${escapeHtml(q.ir)}% holds.`;
   else if (q.loi) s += `, assuming the LOI of ${escapeHtml(q.loi)} mins holds.`;
+  else if (q.audiences) s += `, assuming the ${[q.showIr && 'IR', q.showLoi && 'LOI'].filter(Boolean).join(' and ')} below hold for each audience:`;
   else s += '.';
   return s;
+};
+
+// IR and LOI against each audience, when they are not the same for all of them.
+const audienceTable = (q) => {
+  const columns = [
+    { label: 'Target Audience', value: (a) => escapeHtml(a.name) },
+    { label: 'Segment', value: (a) => escapeHtml(a.segment) },
+    q.showIr && { label: 'IR', value: (a) => (Number.isFinite(a.ir) ? `${a.ir}%` : '—') },
+    q.showLoi && { label: 'LOI', value: (a) => (Number.isFinite(a.loi) ? `${a.loi} mins` : '—') },
+  ].filter(Boolean);
+  return table([
+    row(columns.map((c) => cell(c.label, { kind: 'head' }))),
+    ...q.audiences.map((a) => row(columns.map((c) => cell(c.value(a))))),
+  ]);
 };
 
 // Label cells span the columns before "Total Cost"; amounts span "Total Cost" and the columns after it.
@@ -167,7 +194,7 @@ const sampleTable = (q) => {
   const value = {
     country: (l) => escapeHtml(l.country),
     group: (l) => escapeHtml(l.group),
-    n: (l) => `N=${Number.isFinite(l.n) ? l.n.toLocaleString('en-US') : '—'}`,
+    n: (l) => count(l.n),
     cpi: (l) => formatUsd(l.cpi),
     total: (l) => formatUsd(l.total),
     fw: () => escapeHtml(q.fwDays),
@@ -175,7 +202,10 @@ const sampleTable = (q) => {
   const rows = [row(q.columns.map((c) => cell(escapeHtml(c.label), { kind: 'head' })))];
   q.lines.forEach((l) => {
     if (l.type === 'market') rows.push(row(q.columns.map((c) => cell(value[c.key](l)))));
-    else rows.push(row([cell(escapeHtml(l.label), { colspan: left }), cell(signedUsd(l.amount), { colspan: right })]));
+    else if (l.type === 'overall') {
+      const overall = { ...value, country: () => '<b>Overall</b>', n: () => `<b>${count(l.n)}</b>`, cpi: () => '', fw: () => '' };
+      rows.push(row(q.columns.map((c) => cell(overall[c.key](l)))));
+    } else rows.push(row([cell(escapeHtml(l.label), { colspan: left }), cell(signedMoney(l.amount), { colspan: right })]));
   });
   rows.push(row([cell('Total', { kind: 'total', colspan: left }), cell(formatUsd(q.sampleTotal), { kind: 'total', colspan: right })]));
   q.notes.forEach((n) => rows.push(row([cell(escapeHtml(n), { colspan: q.columns.length })])));
@@ -216,14 +246,16 @@ const notesBlock = (q) =>
 export const QUOTE_ATTR = 'data-dx-quote';
 
 /**
- * The HTML quote block: targeting line, estimates line, sample cost table, additional services table
- * (only when the bid has services) and the notes. Returns '' when nothing can be quoted.
+ * The HTML quote block: targeting line (with an IR / LOI table when the audiences differ), estimates line, sample
+ * cost table, additional services table (only when the bid has services) and the notes. Returns '' when nothing
+ * can be quoted.
  */
 export const quoteHtml = (specs) => {
   const q = quoteModel(specs);
   if (!q) return '';
   const parts = [
     para(targetingLine(q), 'font-style:italic;'),
+    ...(q.audiences ? [audienceTable(q), SPACER] : []),
     para('Kindly refer below our estimates as per your kind consideration:-', 'font-style:italic;'),
     sampleTable(q),
     SPACER,

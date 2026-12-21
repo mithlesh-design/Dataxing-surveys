@@ -2,12 +2,12 @@
 // targeting summary, the order's timeline and its time to assign (order generated → first PM assignment),
 // which measures the PM team's responsiveness.
 import { countryName } from '../data/constants';
-import { DEVICE_OPTIONS, ORDER_ASSIGN_TARGET_MINUTES, ORDER_TYPE_OTHERS, ORDER_TYPES } from './constants';
-import { formatDuration, formatUsd } from './format';
+import { ORDER_ASSIGN_TARGET_MINUTES, ORDER_TYPE_OTHERS, ORDER_TYPES, devicesLabel } from './constants';
+import { formatDuration, formatMoney } from './format';
+import { audiencesDiffer } from './specs';
 
 // Workflow: Unassigned → Assigned (a PM has it) → Project Created (the PM created the survey project from it).
 export const ORDER_STATUS = { UNASSIGNED: 'Unassigned', ASSIGNED: 'Assigned', PROJECT: 'Project Created' };
-export const ORDER_STATUSES = Object.values(ORDER_STATUS);
 
 export const ORDER_STATUS_BADGE = {
   [ORDER_STATUS.UNASSIGNED]: 'badge-warning',
@@ -28,15 +28,13 @@ export const orderStatus = (order) => {
   return order.pmName ? ORDER_STATUS.ASSIGNED : ORDER_STATUS.UNASSIGNED;
 };
 
-// "SO", "QUAL", "Others: CATI + online" ... Orders stored with an unknown code show the code as it is.
+// "Sample Only", "Others: CATI + online" ... Orders stored with an unknown code show the code as it is.
 export const orderTypeLabel = (order) => {
   const type = ORDER_TYPES.find((t) => t.code === order?.orderType);
   if (!type) return order?.orderType || '—';
   const details = String(order.methodology || '').trim();
   return type.code === ORDER_TYPE_OTHERS && details ? `${type.label}: ${details}` : type.label;
 };
-
-export const deviceLabel = (value) => DEVICE_OPTIONS.find((d) => d.value === value)?.label || '';
 
 const range = (values, format) => {
   const v = [...new Set(values.filter(Number.isFinite))].sort((a, b) => a - b);
@@ -58,18 +56,61 @@ export const orderMarkets = (order) => {
       byCode.set(m.code, entry);
     }),
   );
-  return [...byCode.values()].map((e) => ({ code: e.code, name: countryName(e.code), n: e.n, cpi: range(e.cpis, formatUsd) }));
+  return [...byCode.values()].map((e) => ({
+    code: e.code,
+    name: countryName(e.code),
+    n: e.n,
+    cpi: range(e.cpis, (v) => formatMoney(v, order.currency)),
+  }));
 };
 
-// Who the order targets: its target groups, their LOI and IR (ranges across groups) and the device compatibility.
+const unit = (v, suffix) => (Number.isFinite(v) ? `${v}${suffix}` : '');
+
+/**
+ * Who the order targets: its audiences (target groups) with their LOI and IR, and the devices. `loi` / `ir` are
+ * the value every audience shares; they are '' when the audiences differ, and `perAudience` is then true: the
+ * values are shown against each audience, not as one combined range.
+ */
 export const orderTargeting = (order) => {
-  const groups = order.scope || [];
+  const scope = order.scope || [];
+  const audiences = scope.map((g) => ({ label: String(g.label || '').trim(), loi: unit(g.loi, ' min'), ir: unit(g.ir, '%') }));
+  const shared = (key) => (audiencesDiffer(scope, key) ? '' : audiences.find((a) => a[key])?.[key] || '');
   return {
-    groups: groups.map((g) => String(g.label || '').trim()).filter(Boolean),
-    loi: range(groups.map((g) => g.loi), (v) => `${v} min`),
-    ir: range(groups.map((g) => g.ir), (v) => `${v}%`),
-    device: deviceLabel(order.device),
+    audiences,
+    groups: audiences.map((a) => a.label).filter(Boolean),
+    loi: shared('loi'),
+    ir: shared('ir'),
+    perAudience: audiencesDiffer(scope, 'loi') || audiencesDiffer(scope, 'ir'),
+    device: devicesLabel(order.devices),
   };
+};
+
+// "30%", or "Nurses: 8%; Doctors: 5%" when the audiences differ (CSV export).
+export const targetingText = (targeting, key) =>
+  targeting[key] || targeting.audiences.filter((a) => a[key]).map((a) => `${a.label}: ${a[key]}`).join('; ');
+
+// ---------- additional countries ----------
+
+/**
+ * Countries added to the study after the order was raised, kept apart from the order's original scope:
+ * order.additionalMarkets = [{ id, code, audience, n, cpi, source, inProject, addedAt, addedBy }]
+ * source: 'bidding' (added on the bid's Project tab) or 'project' (a market the PM added in the project setup).
+ * inProject: whether the order's survey project has the market.
+ */
+export const MARKET_SOURCE = { BIDDING: 'bidding', PROJECT: 'project' };
+
+export const originalCodes = (order) => [...new Set((order.scope || []).flatMap((g) => (g.markets || []).map((m) => m.code)))];
+
+export const orderCountryCodes = (order) => [...new Set([...originalCodes(order), ...(order.additionalMarkets || []).map((m) => m.code)])];
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Orders raised in the last 24 hours: how many, and in how many of them each country is.
+export const lastDayOrders = (orders, now = Date.now()) => {
+  const recent = orders.filter((o) => now - new Date(o.receivedAt).getTime() <= DAY_MS);
+  const byCode = new Map();
+  recent.forEach((o) => orderCountryCodes(o).forEach((code) => byCode.set(code, (byCode.get(code) || 0) + 1)));
+  return { count: recent.length, markets: [...byCode].map(([code, count]) => ({ code, count })).sort((a, b) => b.count - a.count || a.code.localeCompare(b.code)) };
 };
 
 export const inOrderStage = (order, stage) => {

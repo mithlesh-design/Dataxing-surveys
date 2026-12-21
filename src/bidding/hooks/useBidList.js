@@ -8,7 +8,8 @@ import { toYmd } from '../../utils/format';
 // Bids Q list state (mirrors useSurveyList): draft vs applied filters, quick-filter stage, pagination,
 // reload and CSV export. The returned object also fits SurveyTableCard.
 export default function useBidList({ exportColumns }) {
-  const { toast } = useApp();
+  const { toast, currentUser } = useApp();
+  const user = currentUser.name;
   const [draft, setDraft] = useState(EMPTY_BID_FILTERS);
   const [applied, setApplied] = useState(EMPTY_BID_FILTERS);
   const [stage, setStageValue] = useState('');
@@ -22,7 +23,7 @@ export default function useBidList({ exportColumns }) {
     let cancelled = false;
     setState((s) => ({ ...s, loading: true, error: '' }));
     biddingApi
-      .list({ filters: applied, stage, page, pageSize })
+      .list({ filters: applied, stage, page, pageSize }, user)
       .then((res) => {
         if (cancelled) return;
         const totalPages = Math.max(1, Math.ceil(res.total / pageSize));
@@ -38,7 +39,7 @@ export default function useBidList({ exportColumns }) {
     return () => {
       cancelled = true;
     };
-  }, [applied, stage, page, pageSize, reloadKey]);
+  }, [applied, stage, page, pageSize, reloadKey, user]);
 
   const reload = useCallback(() => setReloadKey((k) => k + 1), []);
 

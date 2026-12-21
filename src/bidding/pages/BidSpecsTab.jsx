@@ -1,26 +1,61 @@
 import { useState } from 'react';
-import { useNavigate, useOutletContext } from 'react-router-dom';
+import { Link, useNavigate, useOutletContext } from 'react-router-dom';
+import { Check } from '../../components/ui/FormBits';
 import { ButtonSpinner } from '../../components/ui/States';
 import { useApp } from '../../context/AppContext';
 import AddRowMenu from '../components/AddRowMenu';
 import SpecsMatrix from '../components/SpecsMatrix';
 import RateCardModal from '../components/RateCardModal';
 import ServicesEditor from '../components/ServicesEditor';
-import { DEVICE_OPTIONS, MAX_CUSTOM_ROWS, MAX_TARGET_GROUPS, SEGMENTS } from '../constants';
+import { ALL_DEVICES, DEVICE_OPTIONS, MAX_CUSTOM_ROWS, MAX_TARGET_GROUPS, isDeviceAgnostic, normalizeDevices } from '../constants';
 import { rateCardById } from '../rateCards';
 import { newCustomRow, newTargetGroup, validateSpecs } from '../specs';
 
 const filled = (v) => String(v ?? '').trim() !== '';
 
 const hasValues = (col) =>
-  filled(col.loi) || filled(col.ir) || col.markets.length > 0 || Object.values(col.custom || {}).some(filled);
+  filled(col.loi) || filled(col.ir) || filled(col.overallN) || col.markets.length > 0 || Object.values(col.custom || {}).some(filled);
 
 const errorCount = (errors) => Object.values(errors).reduce((sum, e) => sum + Object.keys(e).length, 0);
 
-// Tab 2: segment, the assigned rate card (view only), fieldwork days, device compatibility, the feasibility /
-// pricing matrix and optional additional services.
+// What still has to be filled in before the bid can go to the Project tab.
+const missingMessage = (errors) => {
+  const keys = Object.keys(errors);
+  if (errors.devices) return 'Choose at least one device.';
+  if (keys.every((k) => k.startsWith('service:'))) return 'Give each additional service a name and a cost, or remove it.';
+  const fields = keys.filter((k) => !k.includes(':')).flatMap((k) => Object.keys(errors[k]));
+  if (fields.length && fields.every((f) => f === 'overallN')) return 'The N of the markets must add up to the overall N.';
+  return 'Every target group needs an audience, LOI, IR, at least one market, and N and CPI for each of its markets.';
+};
+
+// Device check boxes. "Device Agnostic" ticks every device.
+function DeviceChecks({ value, onChange, disabled, error }) {
+  const agnostic = isDeviceAgnostic(value);
+  return (
+    <div>
+      <span className="dx-mini-label d-block">Device Compatibility</span>
+      <div className="dx-bid-checks" role="group" aria-label="Device Compatibility">
+        <Check id="spec-device-all" label="Device Agnostic" checked={agnostic} disabled={disabled} onChange={(on) => onChange(on ? [...ALL_DEVICES] : [])} />
+        {DEVICE_OPTIONS.map((d) => (
+          <Check
+            key={d.value}
+            id={`spec-device-${d.value}`}
+            label={d.label}
+            checked={value.includes(d.value)}
+            disabled={disabled}
+            onChange={(on) => onChange(normalizeDevices(on ? [...value, d.value] : value.filter((v) => v !== d.value)))}
+          />
+        ))}
+      </div>
+      {error ? <div className="invalid-feedback d-block">{error}</div> : null}
+    </div>
+  );
+}
+
+// Tab 2: the assigned rate card (view only), fieldwork days, device compatibility, the feasibility / pricing
+// matrix and optional additional services.
 export default function BidSpecsTab() {
-  const { basePath, specsDraft: specs, setSpecsDraft, specsDirty, saveSpecs, savingSpecs, discardSpecs, copyQuoteToEmail } = useOutletContext();
+  const { bid, canEdit, basePath, specsDraft: specs, setSpecsDraft, specsDirty, saveSpecs, savingSpecs, discardSpecs, copyQuoteToEmail } = useOutletContext();
   const navigate = useNavigate();
   const { confirm, toast } = useApp();
   const [showRequired, setShowRequired] = useState(false);
@@ -30,6 +65,7 @@ export default function BidSpecsTab() {
   const problems = errorCount(errors);
   const atMax = specs.columns.length >= MAX_TARGET_GROUPS;
   const rowsAtMax = specs.rows.length >= MAX_CUSTOM_ROWS;
+  const locked = savingSpecs || !canEdit;
   const card = rateCardById(specs.rateCardId);
 
   const set = (patch) => setSpecsDraft({ ...specs, ...patch });
@@ -37,7 +73,8 @@ export default function BidSpecsTab() {
   const addColumn = () => {
     if (atMax) return;
     const custom = Object.fromEntries(specs.rows.map((r) => [r.id, '']));
-    set({ columns: [...specs.columns, newTargetGroup(specs.columns.length + 1, { custom })] });
+    const segments = [...specs.columns[specs.columns.length - 1].segments];
+    set({ columns: [...specs.columns, newTargetGroup(specs.columns.length + 1, { custom, segments })] });
   };
 
   const removeColumn = async (col) => {
@@ -95,15 +132,14 @@ export default function BidSpecsTab() {
   };
 
   const continueToProject = async () => {
-    const missing = Object.keys(validateSpecs(specs, { complete: true }));
-    if (missing.length) {
+    if (!canEdit) {
+      navigate(`${basePath}/project`);
+      return;
+    }
+    const missing = validateSpecs(specs, { complete: true });
+    if (Object.keys(missing).length) {
       setShowRequired(true);
-      toast(
-        'warning',
-        missing.some((k) => !k.startsWith('service:'))
-          ? 'Every target group needs LOI, IR, at least one market, and N and CPI for each of its markets.'
-          : 'Give each additional service a name and a cost, or remove it.',
-      );
+      toast('warning', missingMessage(missing));
       return;
     }
     if (specsDirty) {
@@ -114,7 +150,8 @@ export default function BidSpecsTab() {
   };
 
   let status;
-  if (savingSpecs) status = <span>Saving&hellip;</span>;
+  if (!canEdit) status = <span className="text-muted">Read-only</span>;
+  else if (savingSpecs) status = <span>Saving&hellip;</span>;
   else if (problems)
     status = (
       <span>
@@ -133,26 +170,20 @@ export default function BidSpecsTab() {
 
   return (
     <>
+      {bid.orders.length ? (
+        <div className="alert alert-info" role="note">
+          {bid.orders.map((o) => o.projectId).join(', ')} {bid.orders.length === 1 ? 'was' : 'were'} raised from these specs, and changes here do not change{' '}
+          {bid.orders.length === 1 ? 'that order' : 'those orders'}. To add a country to the study, use{' '}
+          <Link to={`${basePath}/project`} className="alert-link">
+            Project &rsaquo; Additional countries
+          </Link>
+          , so it is recorded separately from the original specs.
+        </div>
+      ) : null}
       <div className="card dx-inner-card mb-3">
         <div className="card-body py-3">
           <div className="d-flex flex-wrap align-items-end justify-content-between dx-bid-spec-controls">
             <div className="d-flex flex-wrap align-items-end dx-bid-spec-controls">
-              <div>
-                <span className="dx-mini-label d-block">Segment</span>
-                <div className="btn-group btn-group-sm" role="group" aria-label="Segment">
-                  {SEGMENTS.map((s) => (
-                    <button
-                      key={s}
-                      type="button"
-                      className={`btn ${specs.segment === s ? 'btn-dark' : 'btn-outline-dark'}`}
-                      aria-pressed={specs.segment === s}
-                      onClick={() => set({ segment: s })}
-                    >
-                      {s}
-                    </button>
-                  ))}
-                </div>
-              </div>
               <div>
                 <span className="dx-mini-label d-block">Rate Card</span>
                 <button type="button" className="btn btn-outline-secondary btn-sm text-nowrap" onClick={() => setRateCardOpen(true)}>
@@ -169,40 +200,23 @@ export default function BidSpecsTab() {
                   placeholder="e.g. 5–7"
                   value={specs.fieldworkDays}
                   onChange={(e) => set({ fieldworkDays: e.target.value })}
-                  disabled={savingSpecs}
+                  disabled={locked}
                 />
               </div>
-              <div>
-                <label htmlFor="spec-device" className="dx-mini-label d-block mb-0">
-                  Device Compatibility
-                </label>
-                <select
-                  id="spec-device"
-                  className="form-control form-control-sm dx-bid-device-select"
-                  value={specs.device}
-                  onChange={(e) => set({ device: e.target.value })}
-                  disabled={savingSpecs}
-                >
-                  {DEVICE_OPTIONS.map((d) => (
-                    <option key={d.value} value={d.value}>
-                      {d.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <DeviceChecks value={specs.devices} onChange={(devices) => set({ devices })} disabled={locked} error={errors.devices?.devices} />
             </div>
             <button
               type="button"
               className="btn btn-outline-primary btn-sm"
               onClick={addColumn}
-              disabled={atMax}
+              disabled={atMax || locked}
               title={atMax ? `Up to ${MAX_TARGET_GROUPS} target groups` : undefined}
             >
               + Add Target Group
             </button>
           </div>
           <small className="text-muted d-block mt-2">
-            CPI is suggested from the assigned rate card ({card.name}) using the segment, LOI and IR; type over a CPI to override it.
+            CPI is suggested from the assigned rate card ({card.name}) using each target group's audience, LOI and IR; type over a CPI to override it.
             FW Days is shown in the quote's FW Days column and notes; Device Compatibility sets the device line of the quote notes.
           </small>
         </div>
@@ -216,23 +230,23 @@ export default function BidSpecsTab() {
               <small className="text-muted">
                 {specs.columns.length} of {MAX_TARGET_GROUPS} target groups
               </small>
-              <AddRowMenu onAdd={addRow} disabled={rowsAtMax || savingSpecs} disabledTitle={`Up to ${MAX_CUSTOM_ROWS} extra rows`} />
+              <AddRowMenu onAdd={addRow} disabled={rowsAtMax || locked} disabledTitle={`Up to ${MAX_CUSTOM_ROWS} extra rows`} />
             </div>
           </div>
-          <fieldset disabled={savingSpecs} className="dx-bid-fieldset">
+          <fieldset disabled={locked} className="dx-bid-fieldset">
             <SpecsMatrix
               specs={specs}
               onChange={setSpecsDraft}
               errors={errors}
               onRemoveColumn={removeColumn}
               onRemoveRow={removeRow}
-              disabled={savingSpecs}
+              disabled={locked}
             />
           </fieldset>
         </div>
       </div>
 
-      <ServicesEditor specs={specs} onChange={setSpecsDraft} errors={errors} disabled={savingSpecs} />
+      <ServicesEditor specs={specs} onChange={setSpecsDraft} errors={errors} disabled={locked} />
 
       <div className={`dx-savebar ${specsDirty ? 'dirty' : ''}`} role="region" aria-label="Specs actions">
         <div className="dx-savebar-status" aria-live="polite">
@@ -244,13 +258,17 @@ export default function BidSpecsTab() {
               Discard
             </button>
           ) : null}
-          <button type="button" className="btn btn-outline-secondary" onClick={copyQuoteToEmail} disabled={savingSpecs}>
-            Copy to Email
-          </button>
-          <button type="button" className="btn btn-outline-primary" onClick={save} disabled={!specsDirty || savingSpecs}>
-            {savingSpecs ? <ButtonSpinner /> : null}
-            Save Specs
-          </button>
+          {canEdit ? (
+            <>
+              <button type="button" className="btn btn-outline-secondary" onClick={copyQuoteToEmail} disabled={savingSpecs}>
+                Copy to Email
+              </button>
+              <button type="button" className="btn btn-outline-primary" onClick={save} disabled={!specsDirty || savingSpecs}>
+                {savingSpecs ? <ButtonSpinner /> : null}
+                Save Specs
+              </button>
+            </>
+          ) : null}
           <button type="button" className="btn btn-primary rounded-pill px-3" onClick={continueToProject} disabled={savingSpecs}>
             Continue to Project &rarr;
           </button>

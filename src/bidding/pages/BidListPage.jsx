@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import PageTitle from '../../components/ui/PageTitle';
 import Icon from '../../components/Icons';
@@ -6,15 +6,16 @@ import { ButtonTabs } from '../../components/ui/Tabs';
 import { ButtonSpinner } from '../../components/ui/States';
 import SurveyTableCard from '../../components/surveys/SurveyTableCard';
 import { useApp } from '../../context/AppContext';
+import { canEditBids } from '../../data/users';
 import { formatDateTime } from '../../utils/format';
-import { biddingApi } from '../api/biddingApi';
+import { biddingApi, subscribeToReplies } from '../api/biddingApi';
 import BidFilters from '../components/BidFilters';
 import AssigneeSelect from '../components/AssigneeSelect';
 import BidStatusSelect from '../components/BidStatusSelect';
-import { SegmentTag, Turnaround } from '../components/BidBits';
+import { NewReplies, SegmentTags, Turnaround } from '../components/BidBits';
 import useBidList from '../hooks/useBidList';
 import useNow from '../hooks/useNow';
-import { BID_STAGES, BIDS_INBOX } from '../constants';
+import { BID_STAGES, BIDS_INBOX, segmentLabel } from '../constants';
 import { formatUsd, turnaround } from '../format';
 import { bidPath, createBidPath } from '../paths';
 
@@ -25,7 +26,7 @@ const EXPORT_COLUMNS = [
   { label: 'Contact', value: (b) => b.contactName },
   { label: 'Contact Email', value: (b) => b.contactEmail },
   { label: 'Subject', value: (b) => b.subject },
-  { label: 'Segment', value: (b) => b.segment },
+  { label: 'Segment', value: (b) => segmentLabel(b.segments) },
   { label: 'Assigned To', value: (b) => b.assignedTo || 'Unassigned' },
   { label: 'Status', value: (b) => b.status },
   { label: 'Reason', value: (b) => b.statusReason },
@@ -41,17 +42,22 @@ export default function BidListPage() {
   const list = useBidList({ exportColumns: EXPORT_COLUMNS });
   const [syncing, setSyncing] = useState(false);
   const now = useNow();
+  const canEdit = canEditBids(currentUser);
+  const { reload } = list;
+
+  // Client replies that arrive while the list is open show up right away.
+  useEffect(() => subscribeToReplies(reload), [reload]);
 
   const syncEmails = async () => {
     setSyncing(true);
     try {
-      const added = await biddingApi.syncInbox(currentUser.name);
-      if (added.length) {
-        toast('success', `${added.length} new bid email${added.length === 1 ? '' : 's'} synced from ${BIDS_INBOX}: ${added.map((b) => b.code).join(', ')}.`);
-        list.reload();
-      } else {
-        toast('info', `No new bid emails in ${BIDS_INBOX}.`);
+      const { bids, replies } = await biddingApi.syncInbox(currentUser.name);
+      if (bids.length) {
+        toast('success', `${bids.length} new bid email${bids.length === 1 ? '' : 's'} synced from ${BIDS_INBOX}: ${bids.map((b) => b.code).join(', ')}.`);
+        reload();
       }
+      if (replies.length) toast('success', `New client repl${replies.length === 1 ? 'y' : 'ies'} on ${replies.map((r) => r.code).join(', ')}.`);
+      if (!bids.length && !replies.length) toast('info', `No new emails in ${BIDS_INBOX}.`);
     } catch (err) {
       toast('error', `Sync failed: ${err.message}`);
     } finally {
@@ -67,22 +73,24 @@ export default function BidListPage() {
       <PageTitle
         title="Bidding"
         action={
-          <div className="d-flex align-items-center flex-wrap dx-bid-title-actions">
-            <button
-              type="button"
-              className="btn btn-outline-light dx-create-btn"
-              onClick={syncEmails}
-              disabled={syncing}
-              title={`Pull new bid emails from ${BIDS_INBOX}`}
-            >
-              {syncing ? <ButtonSpinner /> : <Icon name="refresh" size={18} />}
-              Sync Emails
-            </button>
-            <button type="button" className="btn btn-primary dx-create-btn" onClick={() => navigate(createBidPath())}>
-              <Icon name="add" size={18} />
-              Create Bid
-            </button>
-          </div>
+          canEdit ? (
+            <div className="d-flex align-items-center flex-wrap dx-bid-title-actions">
+              <button
+                type="button"
+                className="btn btn-outline-light dx-create-btn"
+                onClick={syncEmails}
+                disabled={syncing}
+                title={`Pull new bid emails and client replies from ${BIDS_INBOX}`}
+              >
+                {syncing ? <ButtonSpinner /> : <Icon name="refresh" size={18} />}
+                Sync Emails
+              </button>
+              <button type="button" className="btn btn-primary dx-create-btn" onClick={() => navigate(createBidPath())}>
+                <Icon name="add" size={18} />
+                Create Bid
+              </button>
+            </div>
+          ) : null
         }
       />
 
@@ -98,7 +106,7 @@ export default function BidListPage() {
 
       <ButtonTabs items={stageTabs} value={list.stage} onChange={list.setStage} label="Bid stage" />
 
-      <SurveyTableCard list={list}>
+      <SurveyTableCard list={list} numbered>
         <table className="table table-sm table-bordered dx-table dx-bid-table mb-0">
           <thead>
             <tr>
@@ -121,12 +129,14 @@ export default function BidListPage() {
                     <Icon name="mail" size={16} />
                     {b.code}
                   </Link>
+                  <NewReplies count={b.unreadReplies} />
+                  {b.projectIds.length ? <div className="dx-bid-subnote font-weight-bold">{b.projectIds.join(', ')}</div> : null}
                   {b.messages > 1 ? <div className="dx-bid-subnote">{b.messages} messages</div> : null}
                 </td>
                 <td className="dx-bid-client-cell">
                   <div className="dx-bid-client">
                     {b.client}
-                    <SegmentTag segment={b.segment} />
+                    <SegmentTags segments={b.segments} />
                   </div>
                   <div className="dx-bid-subject" title={b.subject}>
                     {b.subject}

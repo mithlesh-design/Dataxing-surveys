@@ -16,7 +16,7 @@
 }
 .dx-bid-client-cell {
   min-width: 260px;
-  max-width: 460px;
+  max-width: 410px;
 }
 .dx-bid-client {
   font-weight: 600;
@@ -32,6 +32,23 @@
   color: var(--dx-muted);
 }
 
+.dx-bid-segments {
+  white-space: nowrap;
+}
+.dx-bid-segments.d-block .dx-bid-segment:first-child {
+  margin-left: 0;
+}
+/* on its own line under the Bid ID */
+.dx-bid-new-replies {
+  display: table;
+  margin: 3px 0;
+  font-size: 10px;
+}
+.dx-bid-head-projects {
+  margin-left: 10px;
+  padding-left: 10px;
+  border-left: 1px solid rgba(255, 255, 255, 0.6);
+}
 .dx-bid-segment {
   display: inline-block;
   margin-left: 6px;
@@ -646,9 +663,14 @@
   padding-bottom: 4px;
 }
 
-/* Device Compatibility on the Specs tab */
-.dx-bid-device-select {
-  min-width: 170px;
+/* Checkbox groups: Device Compatibility, B2B / B2C */
+.dx-bid-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 0;
+}
+.dx-bid-checks .dx-check label {
+  font-size: 13px;
 }
 
 /* ---------- Raise Order ---------- */
@@ -656,14 +678,23 @@
 .dx-bid-final-cpi th {
   vertical-align: middle;
 }
-.dx-bid-final-cpi td:last-child {
-  width: 150px;
+.dx-bid-final-cpi thead th:not(:first-child) {
+  width: 45%;
 }
 .dx-bid-final-cpi .dx-bid-market-head th {
   font-size: 12px;
 }
-.dx-bid-gm-input {
-  max-width: 160px;
+.dx-bid-money-input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dx-bid-money-input > div {
+  flex: 1;
+  min-width: 0;
+}
+.dx-bid-fx-input {
+  max-width: 280px;
 }
 .dx-bid-order-value {
   margin: 0 0 1rem;
@@ -727,4 +758,81 @@
 }
 .dx-bid-queue .dx-bid-type-badge {
   max-width: 110px;
+}
+
+/* documents attached to an order */
+.dx-bid-documents ul {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.dx-bid-document {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 5px 0;
+  border-bottom: 1px solid #eef0f2;
+  font-size: 13px;
+}
+.dx-bid-document select {
+  width: 140px;
+}
+.dx-bid-document-name {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* countries added to a study after its order was raised */
+.dx-bid-additional {
+  font-size: 13px;
+}
+
+/* ---------- client reply pop-up (every page) ---------- */
+.dx-bid-popups {
+  position: fixed;
+  right: 16px;
+  bottom: 84px;
+  z-index: 1090;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: none;
+}
+.dx-bid-popup {
+  pointer-events: auto;
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  padding: 12px 14px;
+  background: #fff;
+  border-left: 4px solid var(--dx-red);
+  border-radius: 4px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.22);
+  font-size: 13px;
+}
+.dx-bid-popup-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dx-red);
+}
+.dx-bid-popup-head .close {
+  margin-left: auto;
+  font-size: 20px;
+  line-height: 1;
+}
+.dx-bid-popup-ref {
+  margin-top: 4px;
+  font-weight: 700;
+}
+.dx-bid-popup-text {
+  display: -webkit-box;
+  margin: 6px 0 8px;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
 }

@@ -13,6 +13,7 @@ const LOG_BADGE = {
   specs: 'badge-primary',
   email: 'badge-dark',
   order: 'badge-success',
+  reply: 'badge-danger',
 };
 
 // Right-hand "Bid details" card on the Bid Email tab.
@@ -33,11 +34,7 @@ export function BidInfoCard({ bid, savedSpecs, onChanged, specsPath, now }) {
               <div className="small text-muted">{bid.contactEmail}</div>
             )}
           </dd>
-          <dt>
-            <label htmlFor="bid-info-segment" className="mb-0">
-              Segment
-            </label>
-          </dt>
+          <dt>Segment</dt>
           <dd>
             <SegmentSelect id="bid-info-segment" bid={bid} onChanged={onChanged} />
           </dd>
@@ -47,7 +44,7 @@ export function BidInfoCard({ bid, savedSpecs, onChanged, specsPath, now }) {
             </label>
           </dt>
           <dd>
-            <AssigneeSelect id="bid-info-owner" bid={bid} onChanged={onChanged} />
+            <AssigneeSelect id="bid-info-owner" bid={bid} onChanged={onChanged} showLock />
           </dd>
           <dt>Status</dt>
           <dd>

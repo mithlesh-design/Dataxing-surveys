@@ -3,6 +3,7 @@ import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import Icon from '../Icons';
 import ErrorBoundary from '../ui/ErrorBoundary';
+import BidReplyNotifier from '../../bidding/components/BidReplyNotifier';
 import { CountrySelect, LanguageSelect, NotificationsMenu, UserMenu } from './HeaderControls';
 
 const readCollapsed = () => {
@@ -77,6 +78,7 @@ export default function AdminLayout() {
           </a>
         </footer>
       </div>
+      <BidReplyNotifier />
     </div>
   );
 }

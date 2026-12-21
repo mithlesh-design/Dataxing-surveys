@@ -7,6 +7,17 @@ import { buildQuoteSubject, forwardBodyHtml, normalizeHtml, paragraphs, quoteHtm
 // The client's latest message is the one being answered.
 export const lastInbound = (bid) => bid.thread.slice().reverse().find((m) => m.direction === 'in') || bid.thread[0];
 
+// Client replies carry `reply: true` and the names of the users who have opened them.
+export const isUnreadReply = (message, who) => Boolean(message.reply) && !message.readBy.includes(who);
+
+const SNIPPET_LENGTH = 140;
+
+// The start of an email's text on one line, without its "Hi ...," line.
+export const replySnippet = (body) => {
+  const text = String(body || '').replace(/^\s*(hi|hello|dear)\b[^\n]*\n+/i, '').replace(/\s+/g, ' ').trim();
+  return text.length > SNIPPET_LENGTH ? `${text.slice(0, SNIPPET_LENGTH).trimEnd()}…` : text;
+};
+
 const notInbox = (email) => email.toLowerCase() !== BIDS_INBOX.toLowerCase();
 
 const replyAllCc = (m) => [...m.to, ...m.cc].filter(notInbox).filter((e) => e.toLowerCase() !== m.from.email.toLowerCase());
@@ -21,7 +32,7 @@ export const COMPOSE_MODES = [
 
 /**
  * A fresh draft for `mode`, signed by `sender` (the logged-in user). The subject is always
- * "Re: <original subject> || (DXQ-…)", or "Fwd: <forwarded email's subject> || (DXQ-…)".
+ * "Re: <original subject> || (DXQ-…)" (with the DXD once ordered), or "Fwd: <forwarded email's subject> || (DXQ-…)".
  * Replies are prefilled with the greeting, the quote from `specs` (when it can be quoted), the closing line and
  * the signature. A forward of `source` (default: the client's latest email) starts with an empty line for a note,
  * then the forwarded header and the original email as it looks in the thread.

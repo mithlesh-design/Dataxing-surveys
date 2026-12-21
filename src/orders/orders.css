@@ -2,10 +2,15 @@
 
 /* ---------- summary ---------- */
 .dx-ord-kpis {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
 }
 .dx-ord-kpi-alert {
   border-left: 3px solid #f0ad4e;
+}
+@media (max-width: 991.98px) {
+  .dx-ord-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 @media (max-width: 767.98px) {
   .dx-ord-kpis {
@@ -13,10 +18,18 @@
   }
 }
 
+/* quick ranges next to the Start / End Date filters */
+.dx-ord-ranges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
 /* ---------- list ---------- */
 /* Columns a TL allocates by (client, market, CPI, targeting); narrow enough to fit a laptop screen */
 .dx-ord-client-cell {
-  min-width: 125px;
+  min-width: 118px;
   max-width: 180px;
 }
 .dx-ord-market-cell {
@@ -33,6 +46,27 @@
 }
 .dx-ord-line .text-muted {
   font-size: 12px;
+}
+/* a country added after the order was raised */
+.dx-ord-added {
+  color: #0b5ed7;
+}
+/* LOI / IR per audience, when the audiences differ */
+.dx-ord-audiences {
+  margin-top: 4px;
+  font-size: 12px;
+}
+.dx-ord-audiences th,
+.dx-ord-audiences td {
+  padding: 1px 8px 1px 0 !important;
+  border: 0 !important;
+  background: none !important;
+  text-align: left;
+  vertical-align: top;
+}
+.dx-ord-audiences th {
+  color: var(--dx-muted);
+  font-weight: 600;
 }
 .dx-ord-target-cell {
   min-width: 130px;
@@ -71,18 +105,19 @@
   white-space: nowrap;
 }
 .dx-ord-project-link {
-  align-items: center;
-  gap: 3px;
+  display: block;
+  margin-top: 3px;
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
 }
 .dx-ord-project-link .dx-icon,
 .dx-ord-project-link svg {
+  margin-right: 3px;
   vertical-align: -2px;
 }
 .dx-ord-notes-cell {
-  min-width: 100px;
+  min-width: 86px;
   max-width: 190px;
 }
 .dx-ord-notes {
@@ -223,4 +258,16 @@
 .dx-ord-timeline-meta {
   font-size: 12px;
   color: var(--dx-muted);
+}
+.dx-ord-timeline-action {
+  margin-left: 6px;
+  font-size: 12px;
+  vertical-align: baseline;
+}
+.dx-ord-detail-lock {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
 }
