@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { CUSTOM_ROW_TYPES } from '../specs';
+import { CUSTOM_ROW_TYPES, rowTypeName } from '../specs';
 
-// "+ Add Row" button with the row types a user can add to the Specs matrix.
-export default function AddRowMenu({ onAdd, disabled = false, disabledTitle }) {
+// "+ Add Row" button with the row types a user can add to the Specs matrix; amounts are in the bid's `currency`.
+export default function AddRowMenu({ onAdd, currency, disabled = false, disabledTitle }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
 
@@ -47,7 +47,7 @@ export default function AddRowMenu({ onAdd, disabled = false, disabledTitle }) {
                 setOpen(false);
               }}
             >
-              <strong>{t.name}</strong>
+              <strong>{rowTypeName(t.type, currency)}</strong>
               <small>{t.hint}</small>
             </button>
           ))}

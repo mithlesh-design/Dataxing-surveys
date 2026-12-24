@@ -7,19 +7,24 @@
 //   columns: [{                               // one per target group
 //     id, label, loi, ir,
 //     segments: ['B2B', 'B2C'],               // the group's audience: one or several SEGMENTS
-//     overallN,                               // optional overall sample, next to the N of each market
+//     useOverallN,                            // "Overall N" ticked: overallN is split evenly over the markets
+//     overallN,                               // that overall sample (empty when not ticked)
 //     markets: [{ code, n, cpi, cpiManual }], // N and CPI belong to each selected market
 //     custom: { [rowId]: value },             // values of the custom rows
 //   }],
 //   fieldworkDays,                            // optional free text such as "5–7", shown as FW Days in the quote
 //   devices: ['desktop', 'tablet', 'mobile'], // devices the survey must work on (all = device agnostic)
+//   currency, currencyOther, fxRate,          // the bid's currency and rate (see currency.js)
 //   services: [{ id, name, cost, timeline, note }], // optional additional services (programming, hosting...)
 // }
+// Amounts (CPIs, fee and flat discount rows, service costs) are stored in USD, the rate card's currency. Every view
+// shows them in the bid's currency: see specsInCurrency in raiseOrder.js, and amountIn / amountFrom in currency.js.
 import { uuid } from '../utils/ids';
 import { COUNTRIES, countryName } from '../data/constants';
 import { DEFAULT_RATE_CARD, suggestCpi } from './rateCards';
 import {
   ALL_DEVICES,
+  BASE_CURRENCY,
   DEFAULT_SEGMENTS,
   MAX_CUSTOM_ROWS,
   MAX_SERVICES,
@@ -27,17 +32,18 @@ import {
   normalizeDevices,
   normalizeSegments,
 } from './constants';
-import { formatUsd, signedMoney } from './format';
+import { currencyErrors, currencyFields } from './currency';
+import { formatMoney, signedMoney } from './format';
 
 // Built-in rows. LOI and IR belong to the target group; N and CPI to each of its markets.
 export const SPEC_ROWS = {
-  segments: { label: 'Target Audience', hint: 'B2B, B2C or both' },
-  overallN: { label: 'Overall N', hint: 'Optional: total sample, split over the markets below' },
+  segments: { label: 'Target Audience', hint: 'B2B, B2C or Other' },
+  overallN: { label: 'Overall N', hint: 'Optional: tick to split one total evenly over the markets' },
   loi: { label: 'LOI', hint: 'Length of interview (min)' },
   ir: { label: 'IR', hint: 'Incidence rate (%)' },
   market: { label: 'Mkt', hint: 'Markets (select one or more)' },
   n: { label: 'N', hint: 'Sample size (completes)' },
-  cpi: { label: 'CPI', hint: 'Cost per interview (USD)' },
+  cpi: { label: 'CPI', hint: 'Cost per interview' },
 };
 
 export const DEFAULT_INCLUDE = { loi: true, ir: true, market: true, n: true, cpi: true };
@@ -46,12 +52,18 @@ export const DEFAULT_INCLUDE = { loi: true, ir: true, market: true, n: true, cpi
 export const CUSTOM_ROW_TYPES = [
   { type: 'text', name: 'Text', defaultLabel: 'Notes', hint: 'Free text, e.g. quotas or incentives', pricing: false },
   { type: 'number', name: 'Number', defaultLabel: 'Value', hint: 'A number, e.g. questions in the survey', pricing: false },
-  { type: 'fee', name: 'Fee (USD)', defaultLabel: 'Setup fee', hint: 'Flat amount added to the line total', pricing: true },
-  { type: 'discountAmount', name: 'Discount (USD)', defaultLabel: 'Discount', hint: 'Flat amount taken off the line total', pricing: true },
+  { type: 'fee', name: 'Fee', defaultLabel: 'Setup fee', hint: 'Flat amount added to the line total', pricing: true, money: true },
+  { type: 'discountAmount', name: 'Discount', defaultLabel: 'Discount', hint: 'Flat amount taken off the line total', pricing: true, money: true },
   { type: 'discountPercent', name: 'Discount (%)', defaultLabel: 'Discount', hint: 'Percentage taken off the line total', pricing: true },
 ];
 
 export const customRowType = (type) => CUSTOM_ROW_TYPES.find((t) => t.type === type) || CUSTOM_ROW_TYPES[0];
+
+// "Fee (INR)": a row type that is an amount is named with the bid's currency.
+export const rowTypeName = (type, currency) => {
+  const t = customRowType(type);
+  return t.money ? `${t.name} (${currency || '—'})` : t.name;
+};
 
 export const newMarket = (code, values = {}) => ({ code, n: '', cpi: '', cpiManual: false, ...values });
 
@@ -62,6 +74,7 @@ export const newTargetGroup = (index, values = {}) => ({
   loi: '',
   ir: '',
   overallN: '',
+  useOverallN: false,
   markets: [],
   custom: {},
   ...values,
@@ -74,13 +87,21 @@ export const newCustomRow = (type) => {
 
 export const newService = (values = {}) => ({ id: uuid(), name: '', cost: '', timeline: '', note: '', ...values });
 
+// The target group made for an audience segment of the bid ("B2B audience"); `rows` are the custom rows.
+export const segmentGroup = (segment, rows = []) =>
+  newTargetGroup(1, { label: `${segment} audience`, segments: [segment], custom: Object.fromEntries(rows.map((r) => [r.id, ''])) });
+
+// One target group per segment selected for the bid: B2B + B2C gives two target groups.
+export const segmentGroups = (segments, rows = []) => normalizeSegments(segments).map((s) => segmentGroup(s, rows));
+
 export const emptySpecs = (segments = DEFAULT_SEGMENTS) => ({
   rateCardId: DEFAULT_RATE_CARD,
   include: { ...DEFAULT_INCLUDE },
   rows: [],
-  columns: [newTargetGroup(1, { segments: [...segments] })],
+  columns: segmentGroups(normalizeSegments(segments).length ? segments : DEFAULT_SEGMENTS),
   fieldworkDays: '',
   devices: [...ALL_DEVICES],
+  ...currencyFields(),
   services: [],
 });
 
@@ -104,6 +125,7 @@ export const normalizeColumn = (c, rows = []) => ({
   loi: str(c.loi),
   ir: str(c.ir),
   overallN: str(c.overallN),
+  useOverallN: Boolean(c.useOverallN),
   markets: (c.markets || []).map(normalizeMarket),
   custom: Object.fromEntries(rows.map((r) => [r.id, str(c.custom?.[r.id])])),
 });
@@ -123,6 +145,7 @@ export const specsFromBid = (bid) => {
     columns: (bid.specs?.columns || []).map((c) => normalizeColumn(c, rows)),
     fieldworkDays: str(bid.specs?.fieldworkDays),
     devices: normalizeDevices(bid.specs?.devices),
+    ...currencyFields(bid.specs || {}),
     services: (bid.specs?.services || []).map(normalizeService),
   };
 };
@@ -130,18 +153,57 @@ export const specsFromBid = (bid) => {
 // A bid's segments are those of its target groups.
 export const specsSegments = (specs) => normalizeSegments(specs.columns.flatMap((c) => c.segments));
 
+const filled = (v) => str(v).trim() !== '';
+
+// A target group with nothing entered yet (its name and audience aside).
+export const isBlankGroup = (c) =>
+  !filled(c.loi) && !filled(c.ir) && !filled(c.overallN) && !(c.markets || []).length && !Object.values(c.custom || {}).some(filled);
+
+// The target groups that unselecting segments would remove: those left without any of `segments`.
+export const groupsDroppedBy = (columns, segments) => columns.filter((c) => !c.segments.some((s) => segments.includes(s)));
+
 /**
- * An edited draft with the segments that changed in the saved specs since `prev` (they can be changed on the Bid
- * details card while Specs has unsaved edits).
+ * Target groups for the bid's segments, when they are changed to `segments` on the Bid Email card: a segment no
+ * group has yet gets its own group (segmentGroup), a segment no longer selected is taken off every group, and a
+ * group left without a segment is removed. The other groups are kept as they are.
+ */
+export const groupsForSegments = (columns, segments, rows = []) => {
+  const next = normalizeSegments(segments);
+  const kept = columns
+    .map((c) => ({ ...c, segments: c.segments.filter((s) => next.includes(s)) }))
+    .filter((c) => c.segments.length);
+  const added = next.filter((s) => !kept.some((c) => c.segments.includes(s))).map((s) => segmentGroup(s, rows));
+  return [...kept, ...added];
+};
+
+/**
+ * An edited draft that follows what changed in the saved target groups since `prev` without losing its edits: the
+ * segments can be changed on the Bid Email card while Specs has unsaved edits, which also adds or removes groups.
  */
 export const mergeSavedSegments = (draft, prev, saved) => {
+  const prevIds = new Set(prev.columns.map((c) => c.id));
+  const savedIds = new Set(saved.columns.map((c) => c.id));
+  const draftIds = new Set(draft.columns.map((c) => c.id));
   const changed = new Map(
     saved.columns
       .filter((c) => prev.columns.some((p) => p.id === c.id && p.segments.join() !== c.segments.join()))
       .map((c) => [c.id, c.segments]),
   );
-  if (!changed.size) return draft;
-  return { ...draft, columns: draft.columns.map((c) => (changed.has(c.id) ? { ...c, segments: changed.get(c.id) } : c)) };
+  const removed = new Set(prev.columns.filter((c) => !savedIds.has(c.id)).map((c) => c.id));
+  // Segments no longer selected for the bid also come off target groups added in the draft and not saved yet.
+  const kept = specsSegments(saved);
+  const dropped = specsSegments(prev).filter((s) => !kept.includes(s));
+  const unsaved = (c) => !prevIds.has(c.id) && !savedIds.has(c.id) && c.segments.some((s) => dropped.includes(s));
+  // A group already in the draft (e.g. the draft was just saved) is not added twice.
+  const added = saved.columns
+    .filter((c) => !prevIds.has(c.id) && !draftIds.has(c.id))
+    .map((c) => ({ ...c, custom: Object.fromEntries(draft.rows.map((r) => [r.id, str(c.custom?.[r.id])])) }));
+  if (!changed.size && !removed.size && !added.length && !draft.columns.some(unsaved)) return draft;
+  const follow = (c) => {
+    if (changed.has(c.id)) return { ...c, segments: changed.get(c.id) };
+    return unsaved(c) ? { ...c, segments: c.segments.filter((s) => !dropped.includes(s)) } : c;
+  };
+  return { ...draft, columns: [...draft.columns.filter((c) => !removed.has(c.id)).map(follow), ...added] };
 };
 
 const num = (v) => (v === '' || v === null || v === undefined ? NaN : Number(v));
@@ -149,21 +211,31 @@ const num = (v) => (v === '' || v === null || v === undefined ? NaN : Number(v))
 // Sum of the N entered for a target group's markets.
 export const allocatedN = (col) => col.markets.reduce((sum, m) => sum + (Number.isFinite(num(m.n)) ? num(m.n) : 0), 0);
 
-/**
- * N per market so that a target group's markets add up to its overall N: { [code]: n }. Markets without an N share
- * what is left evenly; when every market has one, the overall N is split evenly over all of them. Null when there
- * is nothing to split.
- */
-export const splitOverallN = (col) => {
-  const overall = num(col.overallN);
-  const empty = col.markets.filter((m) => !str(m.n).trim());
-  const targets = empty.length ? empty : col.markets;
-  const amount = empty.length ? overall - allocatedN(col) : overall;
-  if (!Number.isInteger(amount) || !targets.length || amount < targets.length) return null;
-  const base = Math.floor(amount / targets.length);
-  const extra = amount - base * targets.length;
-  return Object.fromEntries(targets.map((m, i) => [m.code, String(base + (i < extra ? 1 : 0))]));
+export const MAX_OVERALL_N = 1000000;
+export const MAX_MARKET_N = 100000;
+
+// `total` split as evenly as possible over `count` markets, the remainder going to the first ones: 1,000 over
+// 3 markets is 334, 333 and 333, so the split always adds up to the total.
+export const splitEvenly = (total, count) => {
+  const base = Math.floor(total / count);
+  return Array.from({ length: count }, (_, i) => base + (i < total - base * count ? 1 : 0));
 };
+
+/**
+ * A target group with "Overall N" ticked gets the N of each of its markets from the overall N, split evenly over
+ * the markets selected; it is worked out again whenever the overall N or the markets change. The N stay empty
+ * while the overall N is not a whole number of at least one per market. Other groups are returned unchanged.
+ */
+export const withOverallSplit = (col) => {
+  if (!col.useOverallN) return col;
+  const overall = num(col.overallN);
+  const count = col.markets.length;
+  const ns = count && Number.isInteger(overall) && overall >= count && overall <= MAX_OVERALL_N ? splitEvenly(overall, count) : null;
+  return { ...col, markets: col.markets.map((m, i) => ({ ...m, n: ns ? String(ns[i]) : '' })) };
+};
+
+// The stored form of a target group: the split N when "Overall N" is ticked, no overall N when it is not.
+export const settleOverallN = (col) => (col.useOverallN ? withOverallSplit(col) : { ...col, overallN: '' });
 
 // ---------- pricing ----------
 
@@ -202,7 +274,8 @@ const pricingValue = (row, raw) => {
 };
 
 /**
- * Fees and discounts of one target group, in row order: [{ row, value, amount }] (amount is signed USD).
+ * Fees and discounts of one target group, in row order: [{ row, value, amount }] (amount is signed, in the
+ * currency of `specs`: USD as stored, the bid's currency for specsInCurrency).
  * Fees and flat discounts apply first; percentage discounts are taken off the result.
  */
 export const adjustments = (col, specs) => {
@@ -251,15 +324,18 @@ export const hasPricingRows = (specs) => specs.rows.some((r) => customRowType(r.
 
 /**
  * Field errors: { [columnId]: { field: message } } plus { 'row:<id>': { label } } for unnamed custom rows
- * and { 'service:<id>': { name, cost } } for additional services and { devices: { devices } }.
+ * and { 'service:<id>': { name, cost } } for additional services, { devices: { devices } } and
+ * { currency: { currency, currencyOther, fxRate } }.
  * Column fields are 'label', 'segments', 'loi', 'ir', 'markets', 'overallN', 'n:<market>', 'cpi:<market>' and
  * 'row:<rowId>'. Values that are filled in must always be valid; `complete` also requires LOI, IR, a market and
- * N / CPI for every market (needed to raise an order), and that the markets add up to the overall N when one is
- * entered. Custom rows are always optional.
+ * N / CPI for every market (needed to raise an order). With "Overall N" ticked the market N are worked out from it,
+ * so their problems are reported on the overall N. Custom rows are always optional.
  */
 export const validateSpecs = (specs, { complete = false } = {}) => {
   const errors = {};
   if (!specs.devices.length) errors.devices = { devices: 'Choose at least one device.' };
+  const money = currencyErrors(specs);
+  if (Object.keys(money).length) errors.currency = money;
   specs.rows.forEach((r) => {
     if (!str(r.label).trim()) errors[`row:${r.id}`] = { label: 'Name the row' };
   });
@@ -272,17 +348,21 @@ export const validateSpecs = (specs, { complete = false } = {}) => {
     };
     if (!str(c.label).trim()) e.label = 'Name the target group';
     if (!c.segments.length) e.segments = 'Choose at least one';
-    if (str(c.overallN).trim()) {
+    const split = Boolean(c.useOverallN);
+    if (split) {
+      const count = c.markets.length;
       const overall = num(c.overallN);
-      if (!Number.isInteger(overall) || overall < 1 || overall > 1000000) e.overallN = 'Whole number, 1–1,000,000';
-      else if (complete && allocatedN(c) !== overall)
-        e.overallN = `Markets add up to ${allocatedN(c).toLocaleString('en-US')}, not ${overall.toLocaleString('en-US')}`;
+      if (!str(c.overallN).trim()) {
+        if (complete) e.overallN = 'Enter the overall N';
+      } else if (!Number.isInteger(overall) || overall < 1 || overall > MAX_OVERALL_N) e.overallN = 'Whole number, 1–1,000,000';
+      else if (overall < count) e.overallN = `At least 1 per market: ${count} or more`;
+      else if (count && Math.ceil(overall / count) > MAX_MARKET_N) e.overallN = 'Up to 100,000 per market';
     }
     check('loi', c.loi, (v) => v > 0 && v <= 120, 'More than 0, up to 120 min');
     check('ir', c.ir, (v) => v > 0 && v <= 100, 'More than 0, up to 100%');
     if (complete && !c.markets.length) e.markets = 'Select at least one market';
     c.markets.forEach((m) => {
-      check(`n:${m.code}`, m.n, (v) => Number.isInteger(v) && v >= 1 && v <= 100000, 'Whole number, 1–100,000');
+      if (!split) check(`n:${m.code}`, m.n, (v) => Number.isInteger(v) && v >= 1 && v <= MAX_MARKET_N, 'Whole number, 1–100,000');
       if (m.cpiManual && str(m.cpi).trim() !== '' && !(num(m.cpi) > 0)) e[`cpi:${m.code}`] = 'Must be more than 0';
       else if (complete && !Number.isFinite(effectiveCpi(m, c, specs))) e[`cpi:${m.code}`] = 'Enter a CPI';
     });
@@ -363,8 +443,10 @@ export const audiencesDiffer = (groups, key) => new Set(groups.map((g) => g[key]
  * (new quotes are HTML, see quoteEmail.js): one line per market of each target group, then the group's
  * fees and discounts and its notes. Rows unticked in the matrix are left out (fees and discounts always show,
  * as they change the total). Only markets with both N and CPI are quoted. Returns '' when nothing can be quoted.
+ * `specs` are priced in `currency` (see specsInCurrency).
  */
-export const quoteText = (specs) => {
+export const quoteText = (specs, currency = BASE_CURRENCY) => {
+  const money = (v) => formatMoney(v, currency);
   const inc = specs.include;
   const groups = scopeRows(specs).filter((g) => g.markets.some((m) => m.total > 0));
   if (!groups.length) return '';
@@ -374,16 +456,16 @@ export const quoteText = (specs) => {
     inc.n && ['N', (g, m) => fmtNumber(m.n)],
     inc.loi && ['LOI', (g) => (Number.isFinite(g.loi) ? `${g.loi} min` : '—')],
     inc.ir && ['IR', (g) => (Number.isFinite(g.ir) ? `${g.ir}%` : '—')],
-    inc.cpi && ['CPI', (g, m) => formatUsd(m.cpi)],
-    ['Total', (g, m) => formatUsd(m.total)],
+    inc.cpi && ['CPI', (g, m) => money(m.cpi)],
+    ['Total', (g, m) => money(m.total)],
   ].filter(Boolean);
-  const lines = ['Quote summary (USD)', fields.map(([label]) => label).join(' | ')];
+  const lines = [`Quote summary (${currency})`, fields.map(([label]) => label).join(' | ')];
   groups.forEach((g) => {
     g.markets.filter((m) => m.total > 0).forEach((m) => lines.push(fields.map(([, value]) => value(g, m)).join(' | ')));
-    g.adjustments.forEach((a) => lines.push(`  ${a.label}: ${signedMoney(a.amount)}`));
-    if (g.adjustments.length || g.markets.filter((m) => m.total > 0).length > 1) lines.push(`  ${g.label || 'Target group'} total: ${formatUsd(g.total)}`);
+    g.adjustments.forEach((a) => lines.push(`  ${a.label}: ${signedMoney(a.amount, currency)}`));
+    if (g.adjustments.length || g.markets.filter((m) => m.total > 0).length > 1) lines.push(`  ${g.label || 'Target group'} total: ${money(g.total)}`);
     g.notes.filter((n) => n.include).forEach((n) => lines.push(`  ${n.label}: ${n.value}`));
   });
-  lines.push(`Total bid value: ${formatUsd(groups.reduce((sum, g) => sum + g.total, 0))}`);
+  lines.push(`Total bid value: ${money(groups.reduce((sum, g) => sum + g.total, 0))}`);
   return lines.join('\n');
 };

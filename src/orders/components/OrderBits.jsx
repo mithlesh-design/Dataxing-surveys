@@ -113,7 +113,9 @@ export function PmAssignSelect({ order, onChanged, id, className = '' }) {
 /**
  * Project step of an order: once a PM has it, "Create Project" opens Surveys > Create Survey prefilled from the
  * order (Project ID, PM, client, IR, LOI, CPI, currency and markets, all editable). An order has one project:
- * once it is created the button is greyed out, next to the link to the project.
+ * once it is created the button turns into a grey, disabled "Project Created", next to the link to the project.
+ * The project is stored on the order, so this holds after a refresh and wherever the order is shown.
+ * An order whose bid was marked Bid Lost / Rejected / Passed gets no project: a grey, disabled "Bid Closed" instead.
  */
 export function ProjectAction({ order }) {
   if (order.project) {
@@ -121,17 +123,31 @@ export function ProjectAction({ order }) {
       <>
         <button
           type="button"
-          className="btn btn-secondary btn-sm dx-ord-project-btn"
+          className="btn btn-sm dx-ord-project-btn dx-ord-project-done"
           disabled
+          aria-disabled="true"
           title={`Project ${order.project.projectId} was already created from this order`}
         >
-          Create Project
+          Project Created
         </button>
         <Link to={surveyPath(order.project.surveyId, 'overview')} className="dx-ord-project-link" title={`Open project ${order.project.projectName}`}>
           <Icon name="assignment" size={14} />
           {order.project.projectId}
         </Link>
       </>
+    );
+  }
+  if (order.bidClosed) {
+    return (
+      <button
+        type="button"
+        className="btn btn-sm dx-ord-project-btn dx-ord-project-done"
+        disabled
+        aria-disabled="true"
+        title={`Bid ${order.bidCode} is Bid Lost / Rejected / Passed, so no project can be created from this order`}
+      >
+        Bid Closed
+      </button>
     );
   }
   if (!order.pmName) return null;

@@ -2,28 +2,25 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { biddingApi } from '../api/biddingApi';
-import { BID_STATUS, BID_STATUSES, STATUS_REASONS, needsReason } from '../constants';
+import { BID_STATUS, BID_STATUSES, isClosedBid, needsReason } from '../constants';
 import { bidPath } from '../paths';
 import { useApp } from '../../context/AppContext';
 import { SALES_READ_ONLY, canEditBids } from '../../data/users';
 import { ButtonSpinner } from '../../components/ui/States';
+import CloseBidModal, { ReasonChoices, reasonOf, reasonState } from './CloseBid';
 
-const OTHER = '__other';
 const POPOVER_WIDTH = 270;
 
-// Quick-pick reasons for Bid Lost / Bid Rejected, anchored to the status dropdown.
+// Changes the reason of a bid already marked Bid Lost / Rejected / Passed, anchored to its status dropdown.
 // Rendered in a portal with fixed positioning so scrolling table containers do not clip it.
 function ReasonPopover({ anchor, status, initialReason, saving, onSave, onCancel }) {
-  const options = STATUS_REASONS[status];
-  const known = options.includes(initialReason);
-  const [choice, setChoice] = useState(initialReason ? (known ? initialReason : OTHER) : options[0]);
-  const [other, setOther] = useState(initialReason && !known ? initialReason : '');
+  const [value, setValue] = useState(() => reasonState(initialReason));
   const [pos, setPos] = useState(null);
   const ref = useRef(null);
   const onCancelRef = useRef(onCancel);
   onCancelRef.current = onCancel;
-  const reason = choice === OTHER ? other.trim() : choice;
-  const name = `reason-${status.replace(/\s+/g, '-')}`;
+  const reason = reasonOf(value);
+  const name = `reason-${status.replace(/[^a-z0-9]+/gi, '-')}`;
 
   useLayoutEffect(() => {
     const place = () => {
@@ -78,29 +75,8 @@ function ReasonPopover({ anchor, status, initialReason, saving, onSave, onCancel
           if (reason && !saving) onSave(reason);
         }}
       >
-        <div className="dx-bid-popover-title">{status === BID_STATUS.LOST ? 'Why was this bid lost?' : 'Why was this bid rejected?'}</div>
-        <div className="dx-radio-group dx-radio-stack" role="radiogroup">
-          {[...options, OTHER].map((opt) => {
-            const id = `${name}-${opt.replace(/\s+/g, '-')}`;
-            return (
-              <div className="dx-radio" key={opt}>
-                <input id={id} type="radio" name={name} checked={choice === opt} onChange={() => setChoice(opt)} />
-                <label htmlFor={id}>{opt === OTHER ? 'Other…' : opt}</label>
-              </div>
-            );
-          })}
-        </div>
-        {choice === OTHER ? (
-          <input
-            className="form-control form-control-sm mt-1"
-            placeholder="Type the reason"
-            maxLength={60}
-            value={other}
-            onChange={(e) => setOther(e.target.value)}
-            aria-label="Other reason"
-            autoFocus
-          />
-        ) : null}
+        <div className="dx-bid-popover-title">Why was this bid lost, rejected or passed?</div>
+        <ReasonChoices name={name} value={value} onChange={setValue} disabled={saving} />
         <div className="d-flex justify-content-end mt-3">
           <button type="button" className="btn btn-light btn-sm mr-1" onClick={onCancel} disabled={saving}>
             Cancel
@@ -118,13 +94,16 @@ function ReasonPopover({ anchor, status, initialReason, saving, onSave, onCancel
 
 /**
  * Inline bid status dropdown (Bids Q rows and the workspace header).
- * Lost / Rejected ask for a reason first; Ordered is only reachable through Raise Order on the Project tab.
+ * Bid Lost / Rejected / Passed opens CloseBidModal (reason, and the email to the client); its reason can be changed
+ * afterwards from the reason under the dropdown. Another status reopens a closed bid, after a confirmation.
+ * Ordered is only reachable through Raise Order on the Project tab.
  */
 export default function BidStatusSelect({ bid, onChanged, label, className = '', reasonStyle = 'text' }) {
   const navigate = useNavigate();
   const { toast, confirm, currentUser } = useApp();
   const [saving, setSaving] = useState(false);
   const [pending, setPending] = useState(null);
+  const [closing, setClosing] = useState(false);
   const selectRef = useRef(null);
   const readOnly = !canEditBids(currentUser);
 
@@ -144,12 +123,28 @@ export default function BidStatusSelect({ bid, onChanged, label, className = '',
 
   const change = async (e) => {
     const next = e.target.value;
-    if (needsReason(next)) {
-      setPending(next);
-      return;
-    }
     setPending(null);
     if (next === bid.status) return;
+    if (needsReason(next)) {
+      setClosing(true);
+      return;
+    }
+    if (isClosedBid(bid)) {
+      if (next === BID_STATUS.ORDERED && !bid.orderCount) {
+        toast('warning', `${bid.code} has no order. Reopen it as ${BID_STATUS.IN_PROGRESS} first, then raise its order on the Project tab.`);
+        return;
+      }
+      const ok = await confirm({
+        title: `Reopen ${bid.code}?`,
+        message: (
+          <>
+            The bid goes back to <strong>{next}</strong>. Its Specs and Project steps open again, and orders and projects can be created from it.
+          </>
+        ),
+        confirmText: 'Reopen',
+      });
+      if (!ok) return;
+    }
     if (next === BID_STATUS.ORDERED && !bid.orderCount) {
       const ok = await confirm({
         title: 'Raise an order first',
@@ -185,7 +180,7 @@ export default function BidStatusSelect({ bid, onChanged, label, className = '',
       <select
         ref={selectRef}
         className="form-control form-control-sm dx-status-select"
-        value={pending || bid.status}
+        value={closing ? BID_STATUS.CLOSED : pending || bid.status}
         onChange={change}
         disabled={saving || readOnly}
         aria-label={`Status of ${bid.code}`}
@@ -205,6 +200,16 @@ export default function BidStatusSelect({ bid, onChanged, label, className = '',
           saving={saving}
           onSave={(r) => save(pending, r)}
           onCancel={() => setPending(null)}
+        />
+      ) : null}
+      {closing ? (
+        <CloseBidModal
+          bid={bid}
+          onClose={() => setClosing(false)}
+          onSaved={(saved) => {
+            setClosing(false);
+            onChanged(saved);
+          }}
         />
       ) : null}
     </div>

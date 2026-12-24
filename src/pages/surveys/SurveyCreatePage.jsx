@@ -203,7 +203,7 @@ export default function SurveyCreatePage() {
       // An order has one project: check again in case it was created meanwhile.
       if (load.order) {
         const latest = await biddingApi.getOrder(load.order.id);
-        if (latest.project) {
+        if (latest.project || latest.bidClosed) {
           setLoad((l) => ({ ...l, order: latest }));
           setSubmitting(false);
           return;
@@ -285,7 +285,21 @@ export default function SurveyCreatePage() {
         </div>
       ) : null}
 
-      {!load.loading && !load.error && f.form && !order?.project ? (
+      {!load.loading && !load.error && order?.bidClosed && !order.project ? (
+        <div className="card dx-inner-card">
+          <div className="card-body text-center py-5">
+            <h5>No project can be created from this order</h5>
+            <p className="text-muted">
+              Bid <strong>{order.bidCode}</strong> of order {order.projectId} was marked Bid Lost / Rejected / Passed, so its workflow has stopped.
+            </p>
+            <Link to={orderPath(order.projectId)} className="btn btn-outline-secondary rounded-pill px-3">
+              Back to order
+            </Link>
+          </div>
+        </div>
+      ) : null}
+
+      {!load.loading && !load.error && f.form && !order?.project && !order?.bidClosed ? (
         <>
           {cloneLabel ? (
             <div className="alert alert-info">

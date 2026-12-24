@@ -5,10 +5,12 @@ import { ButtonSpinner } from '../../components/ui/States';
 import { useApp } from '../../context/AppContext';
 import AddRowMenu from '../components/AddRowMenu';
 import SpecsMatrix from '../components/SpecsMatrix';
+import CurrencySection from '../components/SpecsCurrency';
 import RateCardModal from '../components/RateCardModal';
 import ServicesEditor from '../components/ServicesEditor';
 import { ALL_DEVICES, DEVICE_OPTIONS, MAX_CUSTOM_ROWS, MAX_TARGET_GROUPS, isDeviceAgnostic, normalizeDevices } from '../constants';
 import { rateCardById } from '../rateCards';
+import { currencyCode } from '../currency';
 import { newCustomRow, newTargetGroup, validateSpecs } from '../specs';
 
 const filled = (v) => String(v ?? '').trim() !== '';
@@ -22,10 +24,25 @@ const errorCount = (errors) => Object.values(errors).reduce((sum, e) => sum + Ob
 const missingMessage = (errors) => {
   const keys = Object.keys(errors);
   if (errors.devices) return 'Choose at least one device.';
+  if (errors.currency) {
+    const { currency, currencyOther, fxRate } = errors.currency;
+    if (currency) return 'Choose the currency.';
+    if (currencyOther) return fxRate ? 'Enter the other currency and its exchange rate.' : 'Enter the other currency.';
+    return 'Enter the exchange rate for the currency.';
+  }
   if (keys.every((k) => k.startsWith('service:'))) return 'Give each additional service a name and a cost, or remove it.';
   const fields = keys.filter((k) => !k.includes(':')).flatMap((k) => Object.keys(errors[k]));
-  if (fields.length && fields.every((f) => f === 'overallN')) return 'The N of the markets must add up to the overall N.';
+  if (fields.length && fields.every((f) => f === 'overallN')) return 'Enter a valid Overall N for each target group that has it ticked.';
   return 'Every target group needs an audience, LOI, IR, at least one market, and N and CPI for each of its markets.';
+};
+
+// Scroll to the first currency field that needs a value, and focus it.
+const focusCurrency = (errors) => {
+  const id = errors.currency ? 'spec-currency' : errors.currencyOther ? 'spec-currency-other' : 'spec-fx';
+  const field = document.getElementById(id);
+  if (!field) return;
+  field.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  field.focus({ preventScroll: true });
 };
 
 // Device check boxes. "Device Agnostic" ticks every device.
@@ -52,8 +69,8 @@ function DeviceChecks({ value, onChange, disabled, error }) {
   );
 }
 
-// Tab 2: the assigned rate card (view only), fieldwork days, device compatibility, the feasibility / pricing
-// matrix and optional additional services.
+// Tab 2: the assigned rate card (view only), fieldwork days, device compatibility, the bid's currency, the
+// feasibility / pricing matrix and optional additional services. Every amount on the tab is in the bid's currency.
 export default function BidSpecsTab() {
   const { bid, canEdit, basePath, specsDraft: specs, setSpecsDraft, specsDirty, saveSpecs, savingSpecs, discardSpecs, copyQuoteToEmail } = useOutletContext();
   const navigate = useNavigate();
@@ -73,8 +90,8 @@ export default function BidSpecsTab() {
   const addColumn = () => {
     if (atMax) return;
     const custom = Object.fromEntries(specs.rows.map((r) => [r.id, '']));
-    const segments = [...specs.columns[specs.columns.length - 1].segments];
-    set({ columns: [...specs.columns, newTargetGroup(specs.columns.length + 1, { custom, segments })] });
+    // The audience of an added target group is chosen in its Target Audience row.
+    set({ columns: [...specs.columns, newTargetGroup(specs.columns.length + 1, { custom, segments: [] })] });
   };
 
   const removeColumn = async (col) => {
@@ -140,6 +157,8 @@ export default function BidSpecsTab() {
     if (Object.keys(missing).length) {
       setShowRequired(true);
       toast('warning', missingMessage(missing));
+      // Take the user to the currency when it is what is missing.
+      if (!missing.devices && missing.currency) focusCurrency(missing.currency);
       return;
     }
     if (specsDirty) {
@@ -219,6 +238,7 @@ export default function BidSpecsTab() {
             CPI is suggested from the assigned rate card ({card.name}) using each target group's audience, LOI and IR; type over a CPI to override it.
             FW Days is shown in the quote's FW Days column and notes; Device Compatibility sets the device line of the quote notes.
           </small>
+          <CurrencySection specs={specs} errors={errors.currency} onChange={set} disabled={locked} />
         </div>
       </div>
 
@@ -230,7 +250,7 @@ export default function BidSpecsTab() {
               <small className="text-muted">
                 {specs.columns.length} of {MAX_TARGET_GROUPS} target groups
               </small>
-              <AddRowMenu onAdd={addRow} disabled={rowsAtMax || locked} disabledTitle={`Up to ${MAX_CUSTOM_ROWS} extra rows`} />
+              <AddRowMenu onAdd={addRow} currency={currencyCode(specs)} disabled={rowsAtMax || locked} disabledTitle={`Up to ${MAX_CUSTOM_ROWS} extra rows`} />
             </div>
           </div>
           <fieldset disabled={locked} className="dx-bid-fieldset">

@@ -7,16 +7,8 @@ import { countryName } from '../../data/constants';
 import { formatDateTime } from '../../utils/format';
 import { biddingApi } from '../api/biddingApi';
 import { saveFile } from '../api/fileStore';
-import {
-  BASE_CURRENCY,
-  BID_STATUS,
-  CURRENCY_OTHERS,
-  MIN_ORDER_VALUE_USD,
-  ORDER_CURRENCIES,
-  ORDER_TYPE_OTHERS,
-  ORDER_TYPES,
-  UNASSIGNED,
-} from '../constants';
+import { BASE_CURRENCY, BID_STATUS, MIN_ORDER_VALUE_USD, ORDER_CURRENCIES, ORDER_TYPE_OTHERS, ORDER_TYPES, UNASSIGNED } from '../constants';
+import { rateLabel } from '../currency';
 import { currencyPrefix, formatMoney, formatUsd, signedMoney } from '../format';
 import {
   belowMinimum,
@@ -25,9 +17,11 @@ import {
   isPriced,
   lineKey,
   orderCurrency,
+  orderForm,
   orderLines,
   orderPricing,
   orderRate,
+  usdInCurrency,
   validateOrderForm,
 } from '../raiseOrder';
 import { scopeRows } from '../specs';
@@ -36,22 +30,31 @@ import AutoTextarea from './AutoTextarea';
 import OrderApproval from './OrderApproval';
 import OrderDocuments from './OrderDocuments';
 
-const MIN = formatUsd(MIN_ORDER_VALUE_USD);
+// "INR (₹) · 1 USD = 85 INR", or "USD ($)" for the bid's own currency.
+const currencyText = (code, form) => {
+  const label = ORDER_CURRENCIES.find((c) => c.code === code)?.label || code || '—';
+  return code === BASE_CURRENCY || !code ? label : `${label} · ${rateLabel(form)}`;
+};
 
 /**
- * Raise Order (Project tab): methodology, currency, final N and CPI per market, the order value they give, the
- * minimum order value approval, documents and notes for the PM. Raising generates the order's DXD project ID.
+ * Raise Order (Project tab): methodology, final N and CPI per market, the order value they give, the minimum order
+ * value approval, documents and notes for the PM. Raising generates the order's DXD project ID. The order is in
+ * the currency chosen on the Specs tab (`specsPath`), at its exchange rate.
  */
-export default function RaiseOrderForm({ bid, specs, blocked, blockedNote, blockedReason, formRef, onRaised, onBidChange }) {
+export default function RaiseOrderForm({ bid, specs, specsPath, blocked, blockedNote, blockedReason, formRef, onRaised, onBidChange }) {
   const { toast, confirm, currentUser } = useApp();
-  const [form, setForm] = useState(blankOrderForm);
+  const [entered, setForm] = useState(blankOrderForm);
+  const form = orderForm(specs, entered);
+  // The minimum order value is in USD; it is shown in the order's currency too.
+  const min = usdInCurrency(form, MIN_ORDER_VALUE_USD);
   const [documents, setDocuments] = useState([]);
   const [showErrors, setShowErrors] = useState(false);
   const [raising, setRaising] = useState(false);
   const [lastRaised, setLastRaised] = useState(null);
 
-  // Saved specs that change (new markets, new bid N or CPIs) start the final N and CPIs from the bid again.
-  const bidLinesKey = useMemo(() => JSON.stringify(orderLines(specs, blankOrderForm())), [specs]);
+  // Saved specs that change (new markets, new bid N or CPIs, another currency or rate) start the final N and CPIs
+  // from the bid again.
+  const bidLinesKey = useMemo(() => JSON.stringify(orderLines(specs, orderForm(specs, blankOrderForm()))), [specs]);
   useEffect(() => {
     setForm((f) => ({ ...f, n: {}, cpi: {} }));
   }, [bidLinesKey]);
@@ -70,12 +73,6 @@ export default function RaiseOrderForm({ bid, specs, blocked, blockedNote, block
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
   const setLine = (field, key, value) => setForm((f) => ({ ...f, [field]: { ...f[field], [key]: value } }));
 
-  // Final CPIs typed in the previous currency do not apply to the new one.
-  const changeCurrency = (code) => {
-    if (Object.keys(form.cpi).length) toast('info', 'The final CPIs were set back to the bid CPIs for the new currency.');
-    set({ currency: code, currencyOther: '', fxRate: '', cpi: {} });
-  };
-
   const raise = async (e) => {
     e.preventDefault();
     if (blocked || raising) return;
@@ -86,7 +83,7 @@ export default function RaiseOrderForm({ bid, specs, blocked, blockedNote, block
       return;
     }
     if (!allowed) {
-      toast('warning', `Orders below ${MIN} need an approved request first.`);
+      toast('warning', `Orders below ${min} need an approved request first.`);
       return;
     }
     if (bid.orders.length) {
@@ -121,7 +118,7 @@ export default function RaiseOrderForm({ bid, specs, blocked, blockedNote, block
 
   let submitTitle;
   if (blocked) submitTitle = blockedReason;
-  else if (priced && !allowed) submitTitle = `Orders below ${MIN} need an approved request`;
+  else if (priced && !allowed) submitTitle = `Orders below ${min} need an approved request`;
 
   const lineInput = (line, field, label, props) => {
     const message = err(`${field}:${line.key}`);
@@ -199,60 +196,12 @@ export default function RaiseOrderForm({ bid, specs, blocked, blockedNote, block
             </Field>
           ) : null}
 
-          <div className="form-row">
-            <div className="col-sm-6">
-              <Field label="Currency" required htmlFor="order-currency" error={err('currency')}>
-                <select
-                  id="order-currency"
-                  className={`form-control ${err('currency') ? 'is-invalid' : ''}`}
-                  value={form.currency}
-                  onChange={(e) => changeCurrency(e.target.value)}
-                >
-                  {ORDER_CURRENCIES.map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            </div>
-            {form.currency === CURRENCY_OTHERS ? (
-              <div className="col-sm-6">
-                <Field label="Other currency" required htmlFor="order-currency-other" error={err('currencyOther')}>
-                  <input
-                    id="order-currency-other"
-                    className={`form-control ${err('currencyOther') ? 'is-invalid' : ''}`}
-                    placeholder="e.g. AED"
-                    maxLength={20}
-                    value={form.currencyOther}
-                    onChange={(e) => set({ currencyOther: e.target.value })}
-                  />
-                </Field>
-              </div>
-            ) : null}
-          </div>
-          {foreign ? (
-            <Field label="Exchange rate" required hint="The bid is in USD" htmlFor="order-fx" error={err('fxRate')}>
-              <div className="input-group dx-bid-fx-input">
-                <div className="input-group-prepend">
-                  <span className="input-group-text">1 USD =</span>
-                </div>
-                <input
-                  id="order-fx"
-                  type="number"
-                  inputMode="decimal"
-                  min={0}
-                  step="any"
-                  className={`form-control ${err('fxRate') ? 'is-invalid' : ''}`}
-                  value={form.fxRate}
-                  onChange={(e) => set({ fxRate: e.target.value })}
-                />
-                <div className="input-group-append">
-                  <span className="input-group-text">{currency || '—'}</span>
-                </div>
-              </div>
-            </Field>
-          ) : null}
+          <Field label="Currency" hint="From the specs" htmlFor="order-currency" error={err('currency') || err('currencyOther') || err('fxRate')}>
+            <input id="order-currency" className="form-control" value={currencyText(currency, form)} readOnly />
+            <small className="d-block mt-1">
+              <Link to={specsPath}>Change the currency on the Specs tab</Link>
+            </small>
+          </Field>
 
           <Field label="Final N and CPI" required hint="Start from the bid; change them to what was agreed">
             <div className="table-responsive">
@@ -290,7 +239,6 @@ export default function RaiseOrderForm({ bid, specs, blocked, blockedNote, block
                             </div>
                             <div className="dx-bid-cpi-hint">
                               Bid: {Number.isFinite(line.bidCpi) ? formatMoney(line.bidCpi, currency) : '—'}
-                              {foreign && Number.isFinite(m.cpi) ? ` (${formatUsd(m.cpi)})` : ''}
                             </div>
                           </td>
                         </tr>
@@ -339,7 +287,7 @@ export default function RaiseOrderForm({ bid, specs, blocked, blockedNote, block
           </dl>
         </fieldset>
 
-        {!blocked && priced && belowMinimum(pricing.valueUsd) ? <OrderApproval bid={bid} value={pricing.valueUsd} onBidChange={onBidChange} /> : null}
+        {!blocked && priced && belowMinimum(pricing.valueUsd) ? <OrderApproval bid={bid} value={pricing.valueUsd} form={form} onBidChange={onBidChange} /> : null}
 
         <fieldset disabled={blocked || raising} className="dx-bid-fieldset">
           <Field label="Documents" hint="Screener, questionnaire, project brief or any other document">

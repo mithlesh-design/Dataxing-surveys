@@ -29,6 +29,17 @@ export const formatDuration = (ms) => {
 };
 
 /**
+ * A newly received bid: never assigned to anyone yet (opening it does not count). It stops being new once it is
+ * assigned, even if the assignment is cleared later, or when it is closed (Bid Lost / Rejected / Passed).
+ */
+export const isNewBid = (bid) =>
+  !bid.assignedTo &&
+  !bid.firstAssignedAt &&
+  bid.status !== BID_STATUS.CLOSED &&
+  // Bids saved before firstAssignedAt existed: their activity log tells if they were ever assigned.
+  !(bid.log || []).some((l) => l.type === 'assign' && l.text !== 'Unassigned');
+
+/**
  * Turnaround of a bid against the response target.
  * tone: ok / warn (past half the target) / late (past the target) / done (quote sent) / muted (closed without a quote).
  */

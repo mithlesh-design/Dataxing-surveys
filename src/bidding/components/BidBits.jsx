@@ -14,6 +14,12 @@ export function SegmentTags({ segments, className = '' }) {
   );
 }
 
+// Dot after the Bid ID of a newly received bid; it goes once the bid is assigned (see format.isNewBid).
+export const NEW_BID_TITLE = 'New bid: not assigned yet';
+export function NewBidDot() {
+  return <span className="dx-bid-new-dot" role="img" aria-label={NEW_BID_TITLE} title={NEW_BID_TITLE} />;
+}
+
 // "2 new replies" on bids with client replies the user has not opened.
 export function NewReplies({ count, className = '' }) {
   if (!count) return null;

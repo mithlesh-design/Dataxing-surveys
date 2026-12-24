@@ -104,6 +104,15 @@
   font-size: 12px;
   white-space: nowrap;
 }
+/* "Project Created": the order already has its project, so the button is grey and cannot be used again. */
+.dx-ord-project-done,
+.dx-ord-project-done:disabled {
+  background-color: #e9ecef;
+  border-color: #ced4da;
+  color: #6c757d;
+  opacity: 1;
+  cursor: not-allowed;
+}
 .dx-ord-project-link {
   display: block;
   margin-top: 3px;

@@ -8,8 +8,10 @@ import DOMPurify from 'dompurify';
 import { countryName } from '../data/constants';
 import { formatDateTime } from '../utils/format';
 import { devicesQuote, segmentLabel } from './constants';
-import { formatUsd, signedMoney } from './format';
-import { audiencesDiffer, quotedServices, scopeRows } from './specs';
+import { currencyCode, currencyErrors, exchangeRate } from './currency';
+import { formatMoney, signedMoney } from './format';
+import { specsInCurrency } from './raiseOrder';
+import { quotedServices, scopeRows } from './specs';
 
 // ---------- subject ----------
 
@@ -62,13 +64,14 @@ export const para = (html, extra = '') => `<p style="${P_STYLE}${extra}">${html}
 // 16px gap between tables (Outlook ignores table margins).
 export const SPACER = '<p style="margin:0;font-size:16px;line-height:16px;mso-line-height-rule:exactly;">&nbsp;</p>';
 
-// One table cell. kind: 'head' (peach, bold), 'total' (dark grey, white bold) or a plain white cell.
-export const cell = (html, { kind, colspan = 1, rowspan = 1 } = {}) => {
+// One table cell. kind: 'head' (peach, bold), 'total' (dark grey, white bold) or a plain white cell. `nowrap`
+// keeps an amount or a short value such as "N=150" on one line.
+export const cell = (html, { kind, colspan = 1, rowspan = 1, nowrap = false } = {}) => {
   const tag = kind === 'head' ? 'th' : 'td';
   const bg = kind === 'head' ? HEAD_BG : kind === 'total' ? TOTAL_BG : '#FFFFFF';
   const weight = kind === 'head' ? 'font-weight:bold;' : kind === 'total' ? 'font-weight:bold;color:#FFFFFF;' : '';
   const span = `${colspan > 1 ? ` colspan="${colspan}"` : ''}${rowspan > 1 ? ` rowspan="${rowspan}"` : ''}`;
-  const style = `border:1px solid #000000;padding:6px 10px;text-align:center;vertical-align:middle;${FONT}background-color:${bg};${weight}`;
+  const style = `border:1px solid #000000;padding:6px 8px;text-align:center;vertical-align:middle;${nowrap ? 'white-space:nowrap;' : ''}${FONT}background-color:${bg};${weight}`;
   return `<${tag}${span} align="center" valign="middle" bgcolor="${bg}" style="${style}">${html === '' ? '&nbsp;' : html}</${tag}>`;
 };
 
@@ -78,11 +81,6 @@ export const table = (rows) =>
   `<table width="760" border="1" cellpadding="6" cellspacing="0" bgcolor="#FFFFFF" style="width:100%;max-width:760px;border-collapse:collapse;border:1px solid #000000;${FONT}">${rows.join('')}</table>`;
 
 // ---------- quote model ----------
-
-const shared = (groups, key) => {
-  const value = groups.map((g) => g[key]).find(Number.isFinite);
-  return value === undefined ? '' : String(value);
-};
 
 const count = (n) => `N=${Number.isFinite(n) ? n.toLocaleString('en-US') : '—'}`;
 
@@ -96,58 +94,69 @@ const fieldworkLabel = (raw, word) => {
 };
 
 /**
- * Everything the quote shows, from the specs. Target groups are quoted when at least one market has N and CPI;
- * each such market is one row of the sample table. Columns unticked in the matrix are left out.
- * When the target groups have different IRs (or LOIs), `audiences` lists them per group for a table of their own
- * and `ir` / `loi` are empty; otherwise the targeting line shows the one IR and LOI.
+ * Everything the quote shows, from the specs, for one compact table. Target groups are quoted when at least one
+ * market has N and CPI; each such market is one row, under its target group. The group's own values (name, segment,
+ * IR, LOI, FW Days: `perGroup` columns) are given once per group and merged down its rows, so nothing is repeated
+ * and there is no separate audience table. The group's name is a column only when there are several groups (one
+ * group is named in the targeting line). Columns unticked in the matrix are left out. Amounts are in the currency
+ * chosen on the Specs tab, converted from USD at its exchange rate.
  * Returns null when nothing can be quoted.
  */
-export const quoteModel = (specs) => {
+export const quoteModel = (usdSpecs) => {
+  const currency = currencyCode(usdSpecs);
+  if (!currency || !Number.isFinite(exchangeRate(usdSpecs))) return null;
+  const specs = specsInCurrency(usdSpecs);
   const inc = specs.include || {};
-  const groups = scopeRows(specs)
+  const scope = scopeRows(specs)
     .map((g, i) => ({ ...g, name: g.label || `Target group ${i + 1}` }))
     .filter((g) => g.markets.some((m) => m.total > 0));
-  if (!groups.length) return null;
-  const multi = groups.length > 1;
+  if (!scope.length) return null;
+  const multi = scope.length > 1;
   const fwDays = fieldworkLabel(specs.fieldworkDays, 'Days');
+  const showIr = inc.ir !== false;
+  const showLoi = inc.loi !== false;
 
   const columns = [
+    multi && { key: 'group', label: 'Target Group', perGroup: true },
+    { key: 'segment', label: 'Segment', perGroup: true },
+    showIr && { key: 'ir', label: 'IR', perGroup: true },
+    showLoi && { key: 'loi', label: 'LOI', perGroup: true },
     inc.market !== false && { key: 'country', label: 'Country' },
-    multi && { key: 'group', label: 'Target Group' },
     inc.n !== false && { key: 'n', label: 'Feasibility' },
     inc.cpi !== false && { key: 'cpi', label: 'CPI' },
     { key: 'total', label: 'Total Cost' },
-    fwDays && { key: 'fw', label: 'FW Days' },
+    fwDays && { key: 'fw', label: 'FW Days', perGroup: true },
   ].filter(Boolean);
 
-  const lines = [];
-  groups.forEach((g) => {
-    g.markets
-      .filter((m) => m.total > 0)
-      .forEach((m) => lines.push({ type: 'market', country: countryName(m.code), group: g.name, n: m.n, cpi: m.cpi, total: m.total }));
-    if (g.overallN && g.markets.length > 1 && inc.n !== false) lines.push({ type: 'overall', group: g.name, n: g.overallN, total: g.subtotal });
-    g.adjustments.forEach((a) => lines.push({ type: 'adjustment', label: multi ? `${g.name}: ${a.label}` : a.label, amount: a.amount }));
+  const groups = scope.map((g) => {
+    const lines = g.markets.filter((m) => m.total > 0).map((m) => ({ type: 'market', country: countryName(m.code), n: m.n, cpi: m.cpi, total: m.total }));
+    if (g.overallN && g.markets.length > 1 && inc.n !== false) lines.push({ type: 'overall', n: g.overallN, total: g.subtotal });
+    return {
+      name: g.name,
+      segment: segmentLabel(g.segments),
+      ir: g.ir,
+      loi: g.loi,
+      lines,
+      adjustments: g.adjustments.map((a) => ({ label: multi ? `${g.name}: ${a.label}` : a.label, amount: a.amount })),
+    };
   });
-  const perAudience = (inc.ir !== false && audiencesDiffer(groups, 'ir')) || (inc.loi !== false && audiencesDiffer(groups, 'loi'));
-  const notes = groups.flatMap((g) => g.notes.filter((n) => n.include).map((n) => `${multi ? `${g.name}: ` : ''}${n.label}: ${n.value}`));
+  const notes = scope.flatMap((g) => g.notes.filter((n) => n.include).map((n) => `${multi ? `${g.name}: ` : ''}${n.label}: ${n.value}`));
 
   const services = quotedServices(specs);
   const timelines = services.map((s) => s.timeline);
-  const sample = groups.reduce((sum, g) => sum + g.total, 0);
+  const sample = scope.reduce((sum, g) => sum + g.total, 0);
   const servicesSum = services.reduce((sum, s) => sum + s.cost, 0);
 
   return {
-    description: joinList(groups.map((g) => g.name)),
-    ir: inc.ir !== false && !perAudience ? shared(groups, 'ir') : '',
-    loi: inc.loi !== false && !perAudience ? shared(groups, 'loi') : '',
-    audiences: perAudience ? groups.map((g) => ({ name: g.name, segment: segmentLabel(g.segments), ir: g.ir, loi: g.loi })) : null,
-    showIr: inc.ir !== false,
-    showLoi: inc.loi !== false,
+    currency,
+    description: joinList(scope.map((g) => g.name)),
+    showIr,
+    showLoi,
     columns,
     fwDays,
     fieldwork: fieldworkLabel(specs.fieldworkDays, 'days'),
     deviceLine: devicesQuote(specs.devices),
-    lines,
+    groups,
     notes,
     sampleTotal: sample,
     services,
@@ -159,28 +168,14 @@ export const quoteModel = (specs) => {
   };
 };
 
-const targetingLine = (q) => {
-  let s = `As per the shared requirements, our targeting approach would be ${escapeHtml(q.description)}`;
-  if (q.ir && q.loi) s += `, assuming the IR of ${escapeHtml(q.ir)}% along with LOI of ${escapeHtml(q.loi)} mins holds.`;
-  else if (q.ir) s += `, assuming the IR of ${escapeHtml(q.ir)}% holds.`;
-  else if (q.loi) s += `, assuming the LOI of ${escapeHtml(q.loi)} mins holds.`;
-  else if (q.audiences) s += `, assuming the ${[q.showIr && 'IR', q.showLoi && 'LOI'].filter(Boolean).join(' and ')} below hold for each audience:`;
-  else s += '.';
-  return s;
-};
-
-// IR and LOI against each audience, when they are not the same for all of them.
-const audienceTable = (q) => {
-  const columns = [
-    { label: 'Target Audience', value: (a) => escapeHtml(a.name) },
-    { label: 'Segment', value: (a) => escapeHtml(a.segment) },
-    q.showIr && { label: 'IR', value: (a) => (Number.isFinite(a.ir) ? `${a.ir}%` : '—') },
-    q.showLoi && { label: 'LOI', value: (a) => (Number.isFinite(a.loi) ? `${a.loi} mins` : '—') },
-  ].filter(Boolean);
-  return table([
-    row(columns.map((c) => cell(c.label, { kind: 'head' }))),
-    ...q.audiences.map((a) => row(columns.map((c) => cell(c.value(a))))),
-  ]);
+// The targeting line and the line that introduces the table, in one paragraph. IR and LOI are in the table.
+const introLines = (q) => {
+  const held = [q.showIr && 'IR', q.showLoi && 'LOI'].filter(Boolean);
+  const assuming = held.length ? `, assuming the ${held.join(' and ')} shown below ${held.length > 1 ? 'hold' : 'holds'}` : '';
+  return [
+    `As per the shared requirements, our targeting approach would be ${escapeHtml(q.description)}${assuming}.`,
+    'Kindly refer below our estimates as per your kind consideration:-',
+  ].join('<br>');
 };
 
 // Label cells span the columns before "Total Cost"; amounts span "Total Cost" and the columns after it.
@@ -189,25 +184,48 @@ const splitSpans = (columns) => {
   return { left, right: Math.max(1, columns.length - left) };
 };
 
-const sampleTable = (q) => {
+/**
+ * The quote table: one row per market, the target group's values merged down its rows, the overall N of a group
+ * that has one, its fees and discounts, the Total and the notes.
+ */
+const quoteTable = (q) => {
   const { left, right } = splitSpans(q.columns);
-  const value = {
-    country: (l) => escapeHtml(l.country),
-    group: (l) => escapeHtml(l.group),
-    n: (l) => count(l.n),
-    cpi: (l) => formatUsd(l.cpi),
-    total: (l) => formatUsd(l.total),
+  // An overall N is labelled in the Country column, or with its N when there is no Country column.
+  const labelInCountry = q.columns.some((c) => c.key === 'country');
+  const groupValue = {
+    group: (g) => escapeHtml(g.name),
+    segment: (g) => escapeHtml(g.segment),
+    ir: (g) => (Number.isFinite(g.ir) ? `${g.ir}%` : '—'),
+    loi: (g) => (Number.isFinite(g.loi) ? `${g.loi} mins` : '—'),
     fw: () => escapeHtml(q.fwDays),
   };
-  const rows = [row(q.columns.map((c) => cell(escapeHtml(c.label), { kind: 'head' })))];
-  q.lines.forEach((l) => {
-    if (l.type === 'market') rows.push(row(q.columns.map((c) => cell(value[c.key](l)))));
-    else if (l.type === 'overall') {
-      const overall = { ...value, country: () => '<b>Overall</b>', n: () => `<b>${count(l.n)}</b>`, cpi: () => '', fw: () => '' };
-      rows.push(row(q.columns.map((c) => cell(overall[c.key](l)))));
-    } else rows.push(row([cell(escapeHtml(l.label), { colspan: left }), cell(signedMoney(l.amount), { colspan: right })]));
+  const lineValue = {
+    country: (l) => (l.type === 'overall' ? '<b>Overall</b>' : escapeHtml(l.country)),
+    n: (l) => {
+      if (l.type !== 'overall') return count(l.n);
+      return `<b>${labelInCountry ? '' : 'Overall '}${count(l.n)}</b>`;
+    },
+    cpi: (l) => (l.type === 'overall' ? '' : escapeHtml(formatMoney(l.cpi, q.currency))),
+    total: (l) => escapeHtml(formatMoney(l.total, q.currency)),
+  };
+  const short = new Set(['ir', 'loi', 'n', 'cpi', 'total', 'fw']);
+  const rows = [row(q.columns.map((c) => cell(escapeHtml(c.label), { kind: 'head', nowrap: true })))];
+  q.groups.forEach((g) => {
+    g.lines.forEach((l, i) => {
+      const cells = q.columns
+        .filter((c) => !c.perGroup || i === 0)
+        .map((c) =>
+          c.perGroup
+            ? cell(groupValue[c.key](g), { rowspan: g.lines.length, nowrap: short.has(c.key) })
+            : cell(lineValue[c.key](l), { nowrap: short.has(c.key) }),
+        );
+      rows.push(row(cells));
+    });
+    g.adjustments.forEach((a) =>
+      rows.push(row([cell(escapeHtml(a.label), { colspan: left }), cell(escapeHtml(signedMoney(a.amount, q.currency)), { colspan: right, nowrap: true })])),
+    );
   });
-  rows.push(row([cell('Total', { kind: 'total', colspan: left }), cell(formatUsd(q.sampleTotal), { kind: 'total', colspan: right })]));
+  rows.push(row([cell('Total', { kind: 'total', colspan: left }), cell(escapeHtml(formatMoney(q.sampleTotal, q.currency)), { kind: 'total', colspan: right, nowrap: true })]));
   q.notes.forEach((n) => rows.push(row([cell(escapeHtml(n), { colspan: q.columns.length })])));
   return table(rows);
 };
@@ -215,19 +233,24 @@ const sampleTable = (q) => {
 const servicesTable = (q) => {
   const width = q.showTimelines ? 4 : 3;
   const amountSpan = width - 2;
-  const head = ['S.no', 'Details', 'Cost (USD)', ...(q.showTimelines ? ['Timelines'] : [])];
+  const head = ['S.no', 'Details', `Cost (${q.currency})`, ...(q.showTimelines ? ['Timelines'] : [])];
   const rows = [row(head.map((h) => cell(escapeHtml(h), { kind: 'head' })))];
   q.services.forEach((s, i) => {
-    const cells = [cell(String(i + 1)), cell(escapeHtml(s.name)), cell(formatUsd(s.cost))];
+    const cells = [cell(String(i + 1)), cell(escapeHtml(s.name)), cell(escapeHtml(formatMoney(s.cost, q.currency)))];
     if (q.showTimelines) {
       if (!q.sharedTimeline) cells.push(cell(escapeHtml(s.timeline)));
       else if (i === 0) cells.push(cell(escapeHtml(q.sharedTimeline), { rowspan: q.services.length }));
     }
     rows.push(row(cells));
   });
-  rows.push(row([cell('Total', { kind: 'total', colspan: 2 }), cell(formatUsd(q.servicesTotal), { kind: 'total', colspan: amountSpan })]));
+  rows.push(row([cell('Total', { kind: 'total', colspan: 2 }), cell(escapeHtml(formatMoney(q.servicesTotal, q.currency)), { kind: 'total', colspan: amountSpan })]));
   q.services.filter((s) => s.note).forEach((s) => rows.push(row([cell(escapeHtml(s.note), { colspan: width })])));
-  rows.push(row([cell('Grand Total (USD)', { kind: 'total', colspan: 2 }), cell(formatUsd(q.grandTotal), { kind: 'total', colspan: amountSpan })]));
+  rows.push(
+    row([
+      cell(escapeHtml(`Grand Total (${q.currency})`), { kind: 'total', colspan: 2 }),
+      cell(escapeHtml(formatMoney(q.grandTotal, q.currency)), { kind: 'total', colspan: amountSpan }),
+    ]),
+  );
   return table(rows);
 };
 
@@ -242,24 +265,24 @@ const notesBlock = (q) =>
     'font-style:italic;',
   );
 
+// Why there is no quote for the specs (quoteHtml gave ''), for the warning shown instead. `where` names the tab.
+export const noQuoteMessage = (specs, where = '') =>
+  Object.keys(currencyErrors(specs)).length
+    ? `Choose the currency and enter its exchange rate${where} first.`
+    : `Select a market and enter its N, plus LOI and IR (or a manual CPI), for at least one target group${where} first.`;
+
 // Marks the quote block inside the editor, so inserting the quote again replaces it. Removed before sending.
 export const QUOTE_ATTR = 'data-dx-quote';
 
 /**
- * The HTML quote block: targeting line (with an IR / LOI table when the audiences differ), estimates line, sample
- * cost table, additional services table (only when the bid has services) and the notes. Returns '' when nothing
- * can be quoted.
+ * The HTML quote block: the targeting and estimates lines, one quote table (target groups with their segment, IR
+ * and LOI, markets, N, CPI and costs), the additional services table (only when the bid has services) and the
+ * notes. Returns '' when nothing can be quoted.
  */
 export const quoteHtml = (specs) => {
   const q = quoteModel(specs);
   if (!q) return '';
-  const parts = [
-    para(targetingLine(q), 'font-style:italic;'),
-    ...(q.audiences ? [audienceTable(q), SPACER] : []),
-    para('Kindly refer below our estimates as per your kind consideration:-', 'font-style:italic;'),
-    sampleTable(q),
-    SPACER,
-  ];
+  const parts = [para(introLines(q), 'font-style:italic;'), quoteTable(q), SPACER];
   if (q.services.length) parts.push(servicesTable(q), SPACER);
   parts.push(notesBlock(q));
   return `<div ${QUOTE_ATTR}="1">${parts.join('')}</div>`;
@@ -363,13 +386,42 @@ const BREAK_BLOCKS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'B
 
 const cellText = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 
+// A table as "cell | cell" lines. A cell merged down several rows is repeated on each of them, so every line
+// reads on its own (a target group's segment, IR and LOI on each of its markets).
+const tableText = (tableEl) => {
+  const carried = []; // by column: { text, rows: rows still to fill, span: columns it covers }
+  return [...tableEl.rows]
+    .map((r) => {
+      const out = [];
+      let col = 0;
+      const fillCarried = () => {
+        while (carried[col] && carried[col].rows > 0) {
+          const c = carried[col];
+          out.push(c.text);
+          c.rows -= 1;
+          col += c.span;
+        }
+      };
+      [...r.cells].forEach((c) => {
+        fillCarried();
+        const span = c.colSpan || 1;
+        out.push(cellText(c));
+        if ((c.rowSpan || 1) > 1) carried[col] = { text: cellText(c), rows: c.rowSpan - 1, span };
+        col += span;
+      });
+      fillCarried();
+      return out.join(' | ');
+    })
+    .join('\n');
+};
+
 const nodeText = (node) => {
   let s = '';
   node.childNodes.forEach((c) => {
     if (c.nodeType === 3) s += c.nodeValue.replace(/\s+/g, ' ');
     if (c.nodeType !== 1) return;
     if (c.tagName === 'BR') s += '\n';
-    else if (c.tagName === 'TABLE') s += `\n${[...c.rows].map((r) => [...r.cells].map(cellText).join(' | ')).join('\n')}\n\n`;
+    else if (c.tagName === 'TABLE') s += `\n${tableText(c)}\n\n`;
     else if (c.tagName === 'UL' || c.tagName === 'OL')
       s += `\n${[...c.children].map((li, i) => `${c.tagName === 'OL' ? `${i + 1}.` : '-'} ${nodeText(li).trim()}`).join('\n')}\n\n`;
     else if (BREAK_BLOCKS.has(c.tagName)) s += `\n${nodeText(c).trim()}\n\n`;

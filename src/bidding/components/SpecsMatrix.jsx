@@ -1,8 +1,11 @@
 import Select from 'react-select';
 import { COUNTRIES, countryName } from '../../data/constants';
 import { selectPortalProps, selectStyles } from '../../components/ui/FormBits';
-import { formatUsd } from '../format';
+import { amountIn, currencyCode, exchangeRate } from '../currency';
+import { currencyPrefix, formatMoney } from '../format';
+import { specsInCurrency } from '../raiseOrder';
 import AutoTextarea from './AutoTextarea';
+import MoneyInput from './MoneyInput';
 import SegmentChecks from './SegmentChecks';
 import {
   SPEC_ROWS,
@@ -13,9 +16,10 @@ import {
   newMarket,
   quotedServices,
   rateFor,
+  rowTypeName,
   sampleTotal,
-  splitOverallN,
   subtotal,
+  withOverallSplit,
 } from '../specs';
 
 const MARKET_OPTIONS = COUNTRIES.map((c) => ({ value: c.code, label: `${c.name} (${c.code})` }));
@@ -28,12 +32,12 @@ const NUMBER_FIELDS = {
   overallN: { min: 1, step: 1, suffix: '', placeholder: 'e.g. 1000' },
 };
 
-// Input settings per custom row type.
+// Input settings per custom row type. Amounts (`money`) are typed in the bid's currency, with its symbol before.
 const CUSTOM_FIELDS = {
   text: { type: 'text', placeholder: 'e.g. 50/50 gender' },
   number: { type: 'number', step: 'any', placeholder: 'e.g. 25' },
-  fee: { type: 'number', min: 0, step: '0.01', prefix: '$', placeholder: 'e.g. 250' },
-  discountAmount: { type: 'number', min: 0, step: '0.01', prefix: '−$', placeholder: 'e.g. 100' },
+  fee: { type: 'number', min: 0, step: '0.01', money: true, sign: '', placeholder: 'e.g. 250' },
+  discountAmount: { type: 'number', min: 0, step: '0.01', money: true, sign: '−', placeholder: 'e.g. 100' },
   discountPercent: { type: 'number', min: 0, max: 100, step: 'any', suffix: '%', placeholder: 'e.g. 10' },
 };
 
@@ -84,10 +88,15 @@ function RowHead({ id, label, hint, checked, onCheck, checkable = true, classNam
 /**
  * Editable feasibility / pricing matrix: one column per target group.
  * Audience (B2B / B2C / both), LOI, IR, markets and an optional overall N are set per target group. Each selected market adds its own N and CPI rows; CPI is
- * suggested from the assigned rate card until it is typed over. Custom rows ("Add Row") follow, then totals.
+ * suggested from the assigned rate card until it is typed over. With "Overall N" ticked the market N are split from
+ * the overall N and shown read-only. Custom rows ("Add Row") follow, then totals.
+ * Every amount (CPI, fee, discount, totals) is shown and typed in the bid's currency, converted from USD at its
+ * exchange rate; without a rate the amounts are off until it is entered.
  */
 export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, onRemoveRow, disabled = false }) {
-  const setColumn = (id, patch) => onChange({ ...specs, columns: specs.columns.map((c) => (c.id === id ? { ...c, ...patch } : c)) });
+  // A group with "Overall N" ticked has its market N split again on every change (overall N, markets added or removed).
+  const setColumn = (id, patch) =>
+    onChange({ ...specs, columns: specs.columns.map((c) => (c.id === id ? withOverallSplit({ ...c, ...patch }) : c)) });
   const setMarket = (col, code, patch) => setColumn(col.id, { markets: col.markets.map((m) => (m.code === code ? { ...m, ...patch } : m)) });
   const setCustom = (col, rowId, value) => setColumn(col.id, { custom: { ...col.custom, [rowId]: value } });
   const setRow = (id, patch) => onChange({ ...specs, rows: specs.rows.map((r) => (r.id === id ? { ...r, ...patch } : r)) });
@@ -103,7 +112,18 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, o
   const single = specs.columns.length <= 1;
   const colCount = specs.columns.length;
 
-  const numberInput = ({ value, onValue, field, label, message }) => {
+  // The bid's currency: amounts are typed in it, and the totals are those of the specs priced in it.
+  const currency = currencyCode(specs);
+  const rate = currency ? exchangeRate(specs) : NaN;
+  const priced = specsInCurrency(specs);
+  const symbol = currencyPrefix(currency).trim() || '—';
+  const money = (v) => (priced ? formatMoney(v, currency) : '—');
+  const pricedColumn = (col) => priced.columns.find((c) => c.id === col.id);
+  const columnTotal = (col, fn) => (priced ? money(fn(pricedColumn(col), priced)) : '—');
+  const noRate = currency ? `Enter the exchange rate to price in ${currency}` : 'Enter the currency and its exchange rate';
+
+  // `off` disables the input; `auto` shows a value worked out by the matrix, read-only.
+  const numberInput = ({ value, onValue, field, label, message, off = false, auto = false }) => {
     const cfg = NUMBER_FIELDS[field];
     return (
       <>
@@ -113,13 +133,22 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, o
             inputMode="decimal"
             min={cfg.min}
             step={cfg.step}
-            className={`form-control ${message ? 'is-invalid' : ''}`}
-            placeholder={cfg.placeholder}
+            className={`form-control ${auto ? 'dx-bid-auto-n' : ''} ${message ? 'is-invalid' : ''}`}
+            placeholder={off ? '—' : auto ? '' : cfg.placeholder}
             value={value}
             onChange={(e) => onValue(e.target.value)}
+            disabled={off}
+            readOnly={auto}
+            tabIndex={auto ? -1 : undefined}
             aria-label={label}
           />
-          {cfg.suffix ? (
+          {auto ? (
+            <div className="input-group-append">
+              <span className="input-group-text dx-bid-auto-tag" title="Split evenly from the Overall N">
+                Auto
+              </span>
+            </div>
+          ) : cfg.suffix ? (
             <div className="input-group-append">
               <span className="input-group-text">{cfg.suffix}</span>
             </div>
@@ -131,12 +160,13 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, o
   };
 
   const cpiCell = (col, market) => {
-    const rate = rateFor(col, specs);
-    const suggested = rate ? rate.cpi : null;
+    const card = rateFor(col, specs);
+    const suggested = card ? card.cpi : null;
     const message = err(col, `cpi:${market.code}`);
     const value = market.cpiManual ? market.cpi : suggested === null ? '' : String(suggested);
     let hint;
-    if (market.cpiManual) {
+    if (!priced) hint = noRate;
+    else if (market.cpiManual) {
       hint = (
         <>
           Manual override
@@ -144,31 +174,30 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, o
             <>
               {' · '}
               <button type="button" className="btn btn-link p-0 dx-bid-cpi-reset" onClick={() => setMarket(col, market.code, { cpi: '', cpiManual: false })}>
-                use rate card ({formatUsd(suggested)})
+                use rate card ({money(Number(amountIn(String(suggested), rate)))})
               </button>
             </>
           ) : null}
         </>
       );
-    } else if (rate) hint = col.segments.length > 1 ? `From rate card (${rate.segment} rate, the higher one)` : 'From rate card';
+    } else if (card) hint = col.segments.length > 1 ? `From rate card (${card.segment} rate, the higher one)` : 'From rate card';
     else if (col.loi && col.ir) hint = 'Outside the rate card, enter a CPI';
     else hint = 'Enter LOI and IR for a suggestion';
     return (
       <>
         <div className="input-group input-group-sm">
           <div className="input-group-prepend">
-            <span className="input-group-text">$</span>
+            <span className="input-group-text">{symbol}</span>
           </div>
-          <input
-            type="number"
-            inputMode="decimal"
+          <MoneyInput
             min={0}
             step="0.01"
             className={`form-control dx-bid-cpi-input ${message ? 'is-invalid' : ''}`}
             placeholder="—"
             value={value}
-            onChange={(e) => setMarket(col, market.code, { cpi: e.target.value, cpiManual: true })}
-            aria-label={`CPI in ${countryName(market.code)} for ${col.label || 'target group'}`}
+            rate={rate}
+            onValue={(cpi) => setMarket(col, market.code, { cpi, cpiManual: true })}
+            aria-label={`CPI (${currency || 'currency'}) in ${countryName(market.code)} for ${col.label || 'target group'}`}
           />
         </div>
         <CellError message={message} />
@@ -190,54 +219,34 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, o
     </>
   );
 
-  // Overall sample with how much of it the markets below already cover.
+  // "Overall N" check box and field. Ticked, the overall N is split evenly over the markets (starting from their
+  // current total); unticked, the field is off and each market takes its own N again.
   const overallCell = (col) => {
-    const message = err(col, 'overallN');
-    const allocated = allocatedN(col);
-    const overall = Number(col.overallN);
-    const fmt = (v) => v.toLocaleString('en-US');
-    let hint = null;
-    if (!String(col.overallN).trim()) {
-      if (allocated) {
-        hint = (
-          <button type="button" className="btn btn-link p-0 dx-bid-cpi-reset" onClick={() => setColumn(col.id, { overallN: String(allocated) })}>
-            use the market total ({fmt(allocated)})
-          </button>
-        );
-      }
-    } else if (!message || allocated !== overall) {
-      const left = overall - allocated;
-      const split = left !== 0 ? splitOverallN(col) : null;
-      let text = 'Select markets to split it';
-      if (col.markets.length) text = left === 0 ? 'Fully split over the markets' : left > 0 ? `${fmt(left)} left to split` : `Markets are ${fmt(-left)} over`;
-      hint = Number.isFinite(left) ? (
-        <>
-          <span className={col.markets.length && left !== 0 ? 'text-danger' : ''}>{text}</span>
-          {split ? (
-            <>
-              {' · '}
-              <button
-                type="button"
-                className="btn btn-link p-0 dx-bid-cpi-reset"
-                onClick={() => setColumn(col.id, { markets: col.markets.map((m) => (split[m.code] ? { ...m, n: split[m.code] } : m)) })}
-              >
-                split evenly
-              </button>
-            </>
-          ) : null}
-        </>
-      ) : null;
-    }
+    const on = Boolean(col.useOverallN);
+    const name = col.label || 'target group';
+    const count = col.markets.length;
+    const total = allocatedN(col);
+    const message = on ? err(col, 'overallN') : '';
+    const toggle = (checked) =>
+      setColumn(col.id, checked ? { useOverallN: true, overallN: total ? String(total) : '' } : { useOverallN: false, overallN: '' });
+    let hint;
+    if (on) hint = count ? `Split evenly over ${count} market${count === 1 ? '' : 's'}` : 'Select markets to split it over';
+    else hint = total ? `Markets total ${total.toLocaleString('en-US')}` : 'Or enter the N of each market';
     return (
       <>
+        <div className="dx-check dx-bid-overall-check">
+          <input id={`spec-overall-${col.id}`} type="checkbox" checked={on} onChange={(e) => toggle(e.target.checked)} aria-label={`Overall N for ${name}`} />
+          <label htmlFor={`spec-overall-${col.id}`}>Overall N</label>
+        </div>
         {numberInput({
-          value: col.overallN,
+          value: on ? col.overallN : '',
           onValue: (v) => setColumn(col.id, { overallN: v }),
           field: 'overallN',
-          label: `Overall N for ${col.label || 'target group'}`,
+          label: `Overall N value for ${name}`,
           message,
+          off: !on,
         })}
-        {hint ? <div className="dx-bid-cpi-hint">{hint}</div> : null}
+        {message ? null : <div className="dx-bid-cpi-hint">{hint}</div>}
       </>
     );
   };
@@ -270,7 +279,7 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, o
   const customCell = (col, row) => {
     const cfg = CUSTOM_FIELDS[row.type];
     const message = err(col, `row:${row.id}`);
-    const label = `${row.label || customRowType(row.type).name} for ${col.label || 'target group'}`;
+    const label = `${row.label || rowTypeName(row.type, currency)} for ${col.label || 'target group'}`;
     // Text rows take any amount of text and grow as it is typed.
     if (cfg.type === 'text') {
       return (
@@ -289,23 +298,36 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, o
     return (
       <>
         <div className="input-group input-group-sm">
-          {cfg.prefix ? (
+          {cfg.money ? (
             <div className="input-group-prepend">
-              <span className="input-group-text">{cfg.prefix}</span>
+              <span className="input-group-text">{`${cfg.sign}${symbol}`}</span>
             </div>
           ) : null}
-          <input
-            type={cfg.type}
-            inputMode={cfg.type === 'number' ? 'decimal' : undefined}
-            min={cfg.min}
-            max={cfg.max}
-            step={cfg.step}
-            className={`form-control ${message ? 'is-invalid' : ''}`}
-            placeholder={cfg.placeholder}
-            value={col.custom?.[row.id] ?? ''}
-            onChange={(e) => setCustom(col, row.id, e.target.value)}
-            aria-label={label}
-          />
+          {cfg.money ? (
+            <MoneyInput
+              min={cfg.min}
+              step={cfg.step}
+              className={`form-control ${message ? 'is-invalid' : ''}`}
+              placeholder={cfg.placeholder}
+              value={col.custom?.[row.id] ?? ''}
+              rate={rate}
+              onValue={(v) => setCustom(col, row.id, v)}
+              aria-label={label}
+            />
+          ) : (
+            <input
+              type={cfg.type}
+              inputMode={cfg.type === 'number' ? 'decimal' : undefined}
+              min={cfg.min}
+              max={cfg.max}
+              step={cfg.step}
+              className={`form-control ${message ? 'is-invalid' : ''}`}
+              placeholder={cfg.placeholder}
+              value={col.custom?.[row.id] ?? ''}
+              onChange={(e) => setCustom(col, row.id, e.target.value)}
+              aria-label={label}
+            />
+          )}
           {cfg.suffix ? (
             <div className="input-group-append">
               <span className="input-group-text">{cfg.suffix}</span>
@@ -318,7 +340,7 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, o
   };
 
   const customRowHead = (row) => {
-    const t = customRowType(row.type);
+    const t = { ...customRowType(row.type), name: rowTypeName(row.type, currency) };
     const labelError = errors[`row:${row.id}`]?.label || '';
     return (
       <th scope="row" className="dx-bid-spec-col">
@@ -484,14 +506,16 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, o
                       </td>
                     );
                   }
+                  const auto = Boolean(col.useOverallN);
                   return (
                     <td key={col.id}>
                       {numberInput({
                         value: market.n,
                         onValue: (v) => setMarket(col, code, { n: v }),
                         field: 'n',
-                        label: `N in ${countryName(code)} for ${col.label || 'target group'}`,
+                        label: `N in ${countryName(code)} for ${col.label || 'target group'}${auto ? ', split from the Overall N' : ''}`,
                         message: err(col, `n:${code}`),
+                        auto,
                       })}
                     </td>
                   );
@@ -501,7 +525,7 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, o
                 <RowHead
                   id="spec-include-cpi"
                   label={SPEC_ROWS.cpi.label}
-                  hint={first ? SPEC_ROWS.cpi.hint : `Cost per interview in ${code}`}
+                  hint={first ? `${SPEC_ROWS.cpi.hint} (${currency || '—'})` : `Cost per interview in ${code}`}
                   checked={specs.include.cpi !== false}
                   onCheck={(v) => setInclude('cpi', v)}
                   checkable={first}
@@ -537,7 +561,7 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, o
                 Subtotal (N × CPI)
               </th>
               {specs.columns.map((col) => (
-                <td key={col.id}>{formatUsd(subtotal(col, specs))}</td>
+                <td key={col.id}>{columnTotal(col, subtotal)}</td>
               ))}
             </tr>
           ) : null}
@@ -546,14 +570,14 @@ export default function SpecsMatrix({ specs, onChange, errors, onRemoveColumn, o
               {pricing ? 'Line Total (after fees & discounts)' : 'Line Total (N × CPI)'}
             </th>
             {specs.columns.map((col) => (
-              <td key={col.id}>{formatUsd(lineTotal(col, specs))}</td>
+              <td key={col.id}>{columnTotal(col, lineTotal)}</td>
             ))}
           </tr>
           <tr className="dx-total-row dx-bid-grand-total">
             <th scope="row" className="dx-bid-spec-col">
-              {quotedServices(specs).length ? 'Sample Total (USD)' : 'Total Bid Value (USD)'}
+              {quotedServices(specs).length ? 'Sample Total' : 'Total Bid Value'} ({currency || '—'})
             </th>
-            <td colSpan={colCount}>{formatUsd(sampleTotal(specs))}</td>
+            <td colSpan={colCount}>{priced ? money(sampleTotal(priced)) : <span className="dx-bid-cpi-hint">{noRate}</span>}</td>
           </tr>
         </tfoot>
       </table>

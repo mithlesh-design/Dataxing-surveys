@@ -12,15 +12,23 @@ export const BID_STATUS = {
   IN_PROGRESS: 'Bid In Progress',
   SUBMITTED: 'Bid Submitted',
   ORDERED: 'Ordered',
-  LOST: 'Bid Lost',
-  REJECTED: 'Bid Rejected',
+  // One status for every bid that will not go ahead: lost to another vendor, rejected or passed on. It stops the
+  // bid's workflow: Specs, Project, orders and projects are closed; the Bid Email tab and the history stay.
+  CLOSED: 'Bid Lost / Rejected / Passed',
 };
 export const BID_STATUSES = Object.values(BID_STATUS);
+// Statuses of bids saved before Bid Lost and Bid Rejected became BID_STATUS.CLOSED; they are read as CLOSED.
+export const LEGACY_CLOSED_STATUSES = ['Bid Lost', 'Bid Rejected'];
+export const isClosedBid = (bid) => Boolean(bid) && bid.status === BID_STATUS.CLOSED;
+export const CLOSED_LOCKED = `This bid is ${BID_STATUS.CLOSED}, so its workflow has stopped. Change its status to continue.`;
 
-// Statuses that need a reason, with the quick picks offered when one is selected.
+// Statuses that need a reason, with the quick picks offered when one is selected (in groups, for the picker).
+export const CLOSED_REASON_GROUPS = [
+  { label: 'Lost', reasons: ['Lower CPI', 'Timeline not met', 'Client cancelled', 'No response from client'] },
+  { label: 'Rejected / Passed', reasons: ['Niche Target', 'Low incidence', 'Market not covered', 'LOI too long'] },
+];
 export const STATUS_REASONS = {
-  [BID_STATUS.LOST]: ['Lower CPI', 'Timeline not met', 'Client cancelled', 'No response from client'],
-  [BID_STATUS.REJECTED]: ['Niche Target', 'Low incidence', 'Market not covered', 'LOI too long'],
+  [BID_STATUS.CLOSED]: CLOSED_REASON_GROUPS.flatMap((g) => g.reasons),
 };
 export const needsReason = (status) => Boolean(STATUS_REASONS[status]);
 
@@ -28,8 +36,7 @@ export const STATUS_BADGE = {
   [BID_STATUS.IN_PROGRESS]: 'badge-warning',
   [BID_STATUS.SUBMITTED]: 'badge-info',
   [BID_STATUS.ORDERED]: 'badge-success',
-  [BID_STATUS.LOST]: 'badge-secondary',
-  [BID_STATUS.REJECTED]: 'badge-danger',
+  [BID_STATUS.CLOSED]: 'badge-secondary',
 };
 
 // Quick filter pills above the Bids Q table.
@@ -38,7 +45,7 @@ export const BID_STAGES = [
   { value: 'progress', label: 'In Progress', statuses: [BID_STATUS.IN_PROGRESS] },
   { value: 'submitted', label: 'Submitted', statuses: [BID_STATUS.SUBMITTED] },
   { value: 'ordered', label: 'Ordered', statuses: [BID_STATUS.ORDERED] },
-  { value: 'closed', label: 'Lost / Rejected', statuses: [BID_STATUS.LOST, BID_STATUS.REJECTED] },
+  { value: 'closed', label: 'Lost / Rejected / Passed', statuses: [BID_STATUS.CLOSED] },
 ];
 
 // Sales team members a bid can be assigned to. An empty assignee is shown as UNASSIGNED.

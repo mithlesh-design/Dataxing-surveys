@@ -1,8 +1,8 @@
 // Reply / Reply All / Forward drafts for a bid's email thread. Bodies are HTML (see quoteEmail.js).
 import { uuid } from '../utils/ids';
-import { BIDS_INBOX, BIDS_INBOX_NAME } from './constants';
-import { isSalesCc } from './format';
-import { buildQuoteSubject, forwardBodyHtml, normalizeHtml, paragraphs, quoteHtml, signatureHtml } from './quoteEmail';
+import { BIDS_INBOX, BIDS_INBOX_NAME, isClosedBid } from './constants';
+import { isSalesCc, outgoingCc } from './format';
+import { buildEmailContent, buildQuoteSubject, forwardBodyHtml, normalizeHtml, paragraphs, quoteHtml, signatureHtml } from './quoteEmail';
 
 // The client's latest message is the one being answered.
 export const lastInbound = (bid) => bid.thread.slice().reverse().find((m) => m.direction === 'in') || bid.thread[0];
@@ -57,7 +57,7 @@ export const buildReply = (mode, bid, sender, specs, source) => {
   }
   const signature = signatureHtml(sender, BIDS_INBOX_NAME, BIDS_INBOX);
   const firstName = m.from.name.split(/\s+/)[0];
-  const quote = specs ? quoteHtml(specs) : '';
+  const quote = specs && !isClosedBid(bid) ? quoteHtml(specs) : '';
   const body = normalizeHtml(
     `${paragraphs(`Hi ${firstName},`, 'Thank you for sharing this opportunity.')}${quote}${paragraphs('Looking forward to working together on this project.')}${signature}`,
   );
@@ -71,5 +71,26 @@ export const buildReply = (mode, bid, sender, specs, source) => {
     initialBody: body,
   };
 };
+
+/**
+ * A short email the system sends to the client for `bid` (with its thread and orders), signed by `sender`: "Hi <name>,",
+ * the `lines` as paragraphs and the signature. It answers the client's latest email on the bid's thread, so its subject
+ * carries the bid's IDs, and the sales DL is copied as on every Bidding email. Returns { to, cc, subject, html, text }.
+ */
+export const clientNoticeEmail = (bid, sender, lines) => {
+  const client = lastInbound(bid);
+  const firstName = client.from.name.split(/\s+/)[0] || client.from.name;
+  const subject = buildQuoteSubject(bid.subject, bid);
+  const content = buildEmailContent(`${paragraphs(`Hi ${firstName},`, ...lines)}${signatureHtml(sender, BIDS_INBOX_NAME, BIDS_INBOX)}`, subject);
+  const to = [client.from.email];
+  return { to, cc: outgoingCc(to.join(', '), ''), subject, html: content.html, text: content.text };
+};
+
+// Email telling the client we cannot go ahead with the bid, sent when it is marked Bid Lost / Rejected / Passed.
+export const CLOSING_LINES = [
+  'Thank you for sharing this opportunity with us. Unfortunately, we are unable to proceed with this request at this time.',
+  'We appreciate your consideration and look forward to collaborating on future opportunities.',
+];
+export const closingEmail = (bid, sender) => clientNoticeEmail(bid, sender, CLOSING_LINES);
 
 export const isReplyDirty = (reply) => Boolean(reply) && reply.body.trim() !== reply.initialBody.trim();

@@ -1,15 +1,26 @@
 import Modal from '../../components/ui/Modal';
 import { segmentLabel } from '../constants';
-import { formatUsd } from '../format';
+import { amountIn, currencyCode, exchangeRate, isForeign, rateLabel } from '../currency';
+import { formatMoney } from '../format';
 import { IR_BAND_LABELS, LOI_BAND_LABELS, irBandIndex, loiBandIndex, rateCardById } from '../rateCards';
 import { specsSegments } from '../specs';
 
 /**
  * Read-only view of the rate card assigned to the bid, with one table per segment its target groups have.
  * Users cannot pick another card here or anywhere else; cells used by the target groups are highlighted.
+ * The card is in USD; its CPIs are shown in the bid's currency at the exchange rate, as the matrix suggests them.
  */
 export default function RateCardModal({ show, onClose, specs }) {
   const card = rateCardById(specs.rateCardId);
+  const code = currencyCode(specs);
+  const rate = code ? exchangeRate(specs) : NaN;
+  // Until the bid's currency has a rate the card is shown as it is, in USD.
+  const converted = isForeign(specs) && Number.isFinite(rate);
+  const shown = converted ? code : 'USD';
+  const cpi = (v) => formatMoney(converted ? Number(amountIn(String(v), rate)) : v, shown);
+  let unit = `CPI in ${shown} by LOI (rows) and incidence rate (columns)`;
+  if (converted) unit += `, converted from the USD rate card at ${rateLabel(specs)}`;
+  else if (isForeign(specs)) unit += `; enter the exchange rate to see it in ${code || 'the bid\'s currency'}`;
   const segments = specsSegments(specs);
   const usedBy = (segment) =>
     new Set(
@@ -28,7 +39,7 @@ export default function RateCardModal({ show, onClose, specs }) {
       title={`${card.name} · ${segmentLabel(segments)}`}
       footer={
         <div className="d-flex w-100 justify-content-between align-items-center flex-wrap">
-          <small className="text-muted">CPI in USD by LOI (rows) and incidence rate (columns).</small>
+          <small className="text-muted">{unit}.</small>
           <button type="button" className="btn btn-light" onClick={onClose}>
             Close
           </button>
@@ -61,7 +72,7 @@ export default function RateCardModal({ show, onClose, specs }) {
                     <th scope="row">{LOI_BAND_LABELS[r]}</th>
                     {row.map((v, c) => (
                       <td key={IR_BAND_LABELS[c]} className={`text-right ${used.has(`${r}:${c}`) ? 'dx-bid-rate-used' : ''}`}>
-                        {formatUsd(v)}
+                        {cpi(v)}
                       </td>
                     ))}
                   </tr>

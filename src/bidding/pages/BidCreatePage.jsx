@@ -139,7 +139,7 @@ export default function BidCreatePage() {
                 </Field>
               </div>
               <div className="col-lg-5 mt-3 mt-lg-0">
-                <Field label="Segment" required hint="Choose one or more" error={errors.segments}>
+                <Field label="Segment" required hint="Choose one or more: each gets its own target group in Specs" error={errors.segments}>
                   <SegmentChecks id="bc-segment" value={form.segments} onChange={(v) => set('segments', v)} />
                 </Field>
                 <Field label="Assigned To" htmlFor="bc-owner">

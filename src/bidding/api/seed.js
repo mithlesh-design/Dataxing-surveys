@@ -3,8 +3,9 @@
 // Client, contact and PM names are fictional placeholders.
 import { ALL_DEVICES, BASE_CURRENCY, BID_STATUS, BIDS_INBOX, BIDS_INBOX_NAME } from '../constants';
 import { DEFAULT_RATE_CARD } from '../rateCards';
-import { DEFAULT_INCLUDE, newCustomRow, newMarket, newTargetGroup } from '../specs';
+import { DEFAULT_INCLUDE, newCustomRow, newMarket, newTargetGroup, segmentGroups } from '../specs';
 import { buildQuoteSubject } from '../quoteEmail';
+import { ackDuration, acknowledgementEmail } from '../acknowledgement';
 
 const SECOND = 1000;
 const MIN = 60 * SECOND;
@@ -26,6 +27,7 @@ const signature = (name, role, company) => `${name}\n${role}, ${company}`;
  * specs: target groups with LOI / IR and their markets as [code, N] or [code, N, manual CPI], and optionally their
  * own segments and an overall N; rows: custom matrix rows with one value per target group.
  * clientReply: a reply that is still on its way and reaches the inbox shortly after the demo data is created.
+ * acknowledged: an acknowledgement sent `after` the bid arrived, committing to an update within `amount` `unit`.
  */
 const BIDS = [
   {
@@ -52,6 +54,7 @@ Please share CPI, feasibility and any quota concerns by end of day.
 Thanks,`,
     attachments: [{ name: 'Questionnaire_draft_v2.docx', size: 86 * KB }],
     status: BID_STATUS.IN_PROGRESS,
+    acknowledged: { after: 10 * MIN, amount: 2, unit: 'hours' },
     specs: [{ label: 'US grocery shoppers', loi: 15, ir: 40, markets: [['US', 500]] }],
   },
   {
@@ -174,7 +177,7 @@ Please send your best CPI by Thursday.
 
 Thank you,`,
     attachments: [{ name: 'SMB_study_brief.pdf', size: 210 * KB }],
-    status: BID_STATUS.LOST,
+    status: BID_STATUS.CLOSED,
     statusReason: 'Lower CPI',
     quotedAfter: 5 * HOUR,
     specs: [{ label: 'SMB owners (1–49 employees)', loi: 12, ir: 25, markets: [['US', 200], ['CA', 100]] }],
@@ -212,7 +215,7 @@ Please advise on feasibility and cost.
 
 Thanks,`,
     attachments: [],
-    status: BID_STATUS.REJECTED,
+    status: BID_STATUS.CLOSED,
     statusReason: 'Niche Target',
     specs: null,
     decline: {
@@ -435,15 +438,19 @@ const seedSpecs = (d) => {
         newTargetGroup(i + 1, {
           label: s.label,
           segments: s.segments || d.segments,
-          overallN: s.overallN ? String(s.overallN) : '',
+          // The client's own split per market is kept; "Overall N" is for an even split.
+          overallN: s.splitN ? String(s.overallN) : '',
+          useOverallN: Boolean(s.splitN),
           loi: String(s.loi),
           ir: String(s.ir),
           markets: s.markets.map(([code, n, cpi]) => newMarket(code, { n: String(n), ...(cpi ? { cpi: String(cpi), cpiManual: true } : {}) })),
           custom: Object.fromEntries(rows.map((r, j) => [r.id, String(d.rows[j].values?.[i] ?? '')])),
         }),
       )
-    : [newTargetGroup(1, { segments: d.segments })];
-  return { rateCardId: DEFAULT_RATE_CARD, include: { ...DEFAULT_INCLUDE }, rows, columns, devices: d.devices || [...ALL_DEVICES] };
+    : segmentGroups(d.segments, rows);
+  // A bid ordered in another currency was priced in it on the Specs tab.
+  const currency = { currency: d.order?.currency || BASE_CURRENCY, currencyOther: '', fxRate: d.order?.fxRate || '' };
+  return { rateCardId: DEFAULT_RATE_CARD, include: { ...DEFAULT_INCLUDE }, rows, columns, devices: d.devices || [...ALL_DEVICES], ...currency };
 };
 
 /**
@@ -482,6 +489,26 @@ export const buildBiddingSeed = ({ now = Date.now(), quoteFor, codeFor, nextProj
       bid.log.push({ id: `${d.key}-l2`, at: iso(received + 5 * MIN), who: 'Admin User', type: 'assign', text: `Assigned to ${d.assignedTo}` });
     }
 
+    if (d.acknowledged) {
+      const at = received + d.acknowledged.after;
+      const duration = ackDuration(d.acknowledged.amount, d.acknowledged.unit);
+      const email = acknowledgementEmail(bid, owner, duration);
+      const dueAt = iso(at + duration.minutes * MIN);
+      const messageId = `${d.key}-ack`;
+      bid.thread.push({
+        ...outboundMessage({ to: email.to, cc: email.cc, subject: email.subject, body: email.text, at: iso(at), sentBy: owner }),
+        id: messageId,
+        html: email.html,
+        inReplyTo: first.id,
+        ack: { label: duration.label, dueAt },
+      });
+      const { amount, unit, minutes, label } = duration;
+      bid.acknowledgements = [
+        { id: `${d.key}-ack1`, at: iso(at), who: owner, amount, unit, minutes, label, dueAt, to: email.to, cc: email.cc, subject: email.subject, body: email.text, html: email.html, messageId },
+      ];
+      bid.log.push({ id: `${d.key}-l7`, at: iso(at), who: owner, type: 'acknowledged', text: `Acknowledgement sent to ${email.to.join(', ')}: update within the next ${label}` });
+    }
+
     if (d.quotedAfter) {
       const at = received + d.quotedAfter;
       bid.submittedAt = iso(at);
@@ -505,11 +532,18 @@ export const buildBiddingSeed = ({ now = Date.now(), quoteFor, codeFor, nextProj
     }
     if (d.decline) {
       const at = received + d.decline.after;
-      bid.thread.push(outboundMessage({ to: [first.from.email], subject: buildQuoteSubject(d.subject, bid), body: `${d.decline.body}\n\nBest regards,\n${owner}\n${BIDS_INBOX_NAME} | ${BIDS_INBOX}`, at: iso(at), sentBy: owner }));
+      bid.thread.push({
+        ...outboundMessage({ to: [first.from.email], subject: buildQuoteSubject(d.subject, bid), body: `${d.decline.body}\n\nBest regards,\n${owner}\n${BIDS_INBOX_NAME} | ${BIDS_INBOX}`, at: iso(at), sentBy: owner }),
+        closing: true,
+      });
     }
     if (d.statusReason) {
       const at = received + (d.followUp?.after || d.decline?.after || HOUR) + 10 * MIN;
       bid.log.push({ id: `${d.key}-l5`, at: iso(at), who: owner, type: 'status', text: `Status changed to ${d.status} (${d.statusReason})` });
+      if (d.status === BID_STATUS.CLOSED) {
+        bid.closedAt = iso(at);
+        bid.closedBy = owner;
+      }
     }
 
     if (d.order) {

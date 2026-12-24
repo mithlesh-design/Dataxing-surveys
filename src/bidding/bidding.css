@@ -14,9 +14,11 @@
   font-weight: 600;
   white-space: nowrap;
 }
+/* takes the width the other columns leave (its subject line is cut with an ellipsis), so the table fits its card */
 .dx-bid-client-cell {
+  width: 100%;
   min-width: 260px;
-  max-width: 410px;
+  max-width: 0;
 }
 .dx-bid-client {
   font-weight: 600;
@@ -37,6 +39,20 @@
 }
 .dx-bid-segments.d-block .dx-bid-segment:first-child {
   margin-left: 0;
+}
+/* new bid (not assigned yet): a small unread-style dot after the Bid ID, and on the stage pills */
+.dx-bid-new-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: #007bff;
+  box-shadow: 0 0 0 2px rgba(0, 123, 255, 0.15);
+  vertical-align: middle;
+}
+.dx-tab-dot-new {
+  background: #007bff;
 }
 /* on its own line under the Bid ID */
 .dx-bid-new-replies {
@@ -456,6 +472,30 @@
   font-size: 11px;
   vertical-align: baseline;
 }
+/* "Overall N" check box, and market N split from it: read-only, tagged "Auto". */
+.dx-bid-overall-check {
+  margin-bottom: 4px;
+}
+.dx-bid-overall-check label {
+  font-size: 13px;
+  font-weight: 600;
+}
+.dx-bid-matrix .form-control.dx-bid-auto-n {
+  background: #f1f6fd;
+  color: #212529;
+  font-weight: 600;
+  cursor: default;
+}
+.dx-bid-matrix .form-control.dx-bid-auto-n:focus {
+  box-shadow: none;
+  border-color: #ced4da;
+}
+.dx-bid-auto-tag {
+  background: #e3eefb;
+  color: #0b5cad;
+  font-size: 11px;
+  font-weight: 700;
+}
 .dx-bid-grand-total td,
 .dx-bid-grand-total th {
   color: var(--dx-red);
@@ -696,6 +736,76 @@
 .dx-bid-fx-input {
   max-width: 280px;
 }
+/* Currency of the bid on the Specs tab, and the bid value in it. */
+.dx-bid-currency-input {
+  width: 130px;
+}
+.dx-bid-currency-group {
+  gap: 12px;
+}
+.dx-bid-currency-group .dx-bid-fx-input {
+  width: 240px;
+}
+.dx-bid-currency-section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--dx-border, #dee2e6);
+}
+.dx-bid-currency-row {
+  gap: 12px 24px;
+}
+.dx-bid-currency-main {
+  flex: 1 1 360px;
+  min-width: 0;
+}
+.dx-bid-currency-main > small {
+  max-width: 640px;
+}
+.dx-bid-fx-summary {
+  flex: 0 1 340px;
+  min-width: 260px;
+  padding: 8px 12px;
+  border: 1px solid var(--dx-border, #dee2e6);
+  border-radius: 4px;
+  background: #f8f9fa;
+  font-size: 13px;
+}
+.dx-bid-fx-summary dl {
+  margin: 0;
+}
+.dx-bid-fx-summary dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.dx-bid-fx-summary dl > div + div {
+  margin-top: 4px;
+}
+.dx-bid-fx-summary dt {
+  font-weight: 400;
+  color: var(--dx-muted, #6c757d);
+}
+.dx-bid-fx-summary dd {
+  margin: 0;
+  text-align: right;
+  white-space: nowrap;
+}
+.dx-bid-fx-summary .dx-bid-fx-summary-main dt,
+.dx-bid-fx-summary .dx-bid-fx-summary-main dd {
+  color: var(--dx-red);
+  font-size: 14px;
+  font-weight: 600;
+}
+.dx-bid-fx-summary dl > .dx-bid-fx-summary-main + div {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--dx-border, #dee2e6);
+}
+.dx-bid-fx-summary-note {
+  margin: 6px 0 0;
+  color: var(--dx-muted, #6c757d);
+  font-size: 12px;
+}
 .dx-bid-order-value {
   margin: 0 0 1rem;
   padding: 10px 12px;
@@ -835,4 +945,139 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
   word-break: break-word;
+}
+
+/* ---------- Acknowledge ---------- */
+.dx-ack-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  background: #e3f4f4;
+  color: #0b6e6e;
+}
+.dx-ack-status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 6px;
+}
+.dx-ack-status .dx-bid-tat {
+  margin-top: 0;
+}
+/* under the status dropdown in the Bids Q */
+.dx-ack-row {
+  display: flex;
+  margin-top: 5px;
+}
+.dx-ack-btn {
+  margin-top: 5px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+/* in the red workspace header */
+.dx-ack-head .dx-ack-badge {
+  padding: 3px 9px;
+  background: #fff;
+}
+.dx-ack-mail-badge {
+  font-weight: 600;
+  vertical-align: 1px;
+}
+.dx-ack-legend {
+  margin-bottom: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #495057;
+}
+.dx-ack-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.dx-ack-choice {
+  position: relative;
+}
+.dx-ack-choice input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.dx-ack-choice label {
+  display: inline-block;
+  margin: 0;
+  padding: 5px 14px;
+  border: 1px solid #ced4da;
+  border-radius: 16px;
+  background: #fff;
+  font-size: 13px;
+  cursor: pointer;
+}
+.dx-ack-choice label:hover {
+  border-color: #adb5bd;
+}
+.dx-ack-choice input:checked + label {
+  border-color: #007bff;
+  background: #007bff;
+  color: #fff;
+}
+.dx-ack-choice input:focus-visible + label {
+  box-shadow: 0 0 0 0.2rem rgba(0, 123, 255, 0.25);
+}
+.dx-ack-choice input:disabled + label {
+  opacity: 0.65;
+  cursor: default;
+}
+.dx-ack-custom {
+  max-width: 260px;
+}
+.dx-ack-history li + li {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--dx-border);
+}
+.dx-ack-view {
+  font-size: 13px;
+}
+
+/* ---------- Bid Lost / Rejected / Passed ---------- */
+.dx-tab-disabled,
+.dx-tab-disabled:hover {
+  color: #adb5bd;
+  cursor: not-allowed;
+}
+.dx-close-mail-badge {
+  background: #eceef1;
+  color: #495057;
+}
+.dx-bid-closed-note {
+  font-size: 14px;
+}
+.dx-close-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 32px;
+}
+.dx-close-reason-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 170px;
+}
+.dx-close-reason-head {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--dx-muted);
+}
+/* the reason popover under a status dropdown stacks the groups */
+.dx-bid-popover .dx-close-reasons {
+  flex-direction: column;
+  gap: 10px;
 }

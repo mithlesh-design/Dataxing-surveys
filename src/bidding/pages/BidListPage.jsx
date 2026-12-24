@@ -12,12 +12,15 @@ import { biddingApi, subscribeToReplies } from '../api/biddingApi';
 import BidFilters from '../components/BidFilters';
 import AssigneeSelect from '../components/AssigneeSelect';
 import BidStatusSelect from '../components/BidStatusSelect';
-import { NewReplies, SegmentTags, Turnaround } from '../components/BidBits';
+import { NewBidDot, NewReplies, SegmentTags, Turnaround } from '../components/BidBits';
+import { AckStatus, AcknowledgeButton } from '../components/Acknowledge';
 import useBidList from '../hooks/useBidList';
 import useNow from '../hooks/useNow';
 import { BID_STAGES, BIDS_INBOX, segmentLabel } from '../constants';
-import { formatUsd, turnaround } from '../format';
+import { formatMoney, turnaround } from '../format';
 import { bidPath, createBidPath } from '../paths';
+
+const lastAck = (b) => b.acknowledgements[b.acknowledgements.length - 1];
 
 const EXPORT_COLUMNS = [
   { label: 'Bid ID', value: (b) => b.code },
@@ -31,7 +34,12 @@ const EXPORT_COLUMNS = [
   { label: 'Status', value: (b) => b.status },
   { label: 'Reason', value: (b) => b.statusReason },
   { label: 'Turnaround', value: (b) => turnaround(b).label },
-  { label: 'Bid Value (USD)', value: (b) => b.total.toFixed(2) },
+  { label: 'Acknowledged', value: (b) => (b.acknowledged ? formatDateTime(b.acknowledgements[0].at) : '') },
+  { label: 'Committed Response Time', value: (b) => (b.acknowledged ? lastAck(b).label : '') },
+  { label: 'Update Due', value: (b) => (b.acknowledged ? formatDateTime(lastAck(b).dueAt) : '') },
+  { label: 'Currency', value: (b) => b.currency },
+  { label: 'Bid Value', value: (b) => (Number.isFinite(b.total) ? b.total.toFixed(2) : '') },
+  { label: 'Bid Value (USD)', value: (b) => b.totalUsd.toFixed(2) },
   { label: 'Project IDs', value: (b) => b.projectIds.join(' ') },
 ];
 
@@ -66,7 +74,18 @@ export default function BidListPage() {
   };
 
   const counts = list.stageCounts || {};
-  const stageTabs = BID_STAGES.map((s) => ({ value: s.value, label: s.label, count: list.loaded ? counts[s.value] ?? 0 : undefined }));
+  const newCounts = list.newCounts || {};
+  // A dot on each pill that holds new (not yet assigned) bids.
+  const stageTabs = BID_STAGES.map((s) => {
+    const fresh = newCounts[s.value] || 0;
+    return {
+      value: s.value,
+      label: s.label,
+      count: list.loaded ? counts[s.value] ?? 0 : undefined,
+      dot: fresh ? 'new' : null,
+      dotTitle: `${fresh} new bid${fresh === 1 ? '' : 's'} not assigned yet`,
+    };
+  });
 
   return (
     <>
@@ -116,7 +135,7 @@ export default function BidListPage() {
                 Assigned To
               </th>
               <th scope="col">Time</th>
-              <th scope="col" className="text-center" style={{ minWidth: 150 }}>
+              <th scope="col" className="text-center" style={{ minWidth: 226 }}>
                 Status
               </th>
             </tr>
@@ -129,6 +148,7 @@ export default function BidListPage() {
                     <Icon name="mail" size={16} />
                     {b.code}
                   </Link>
+                  {b.isNew ? <NewBidDot /> : null}
                   <NewReplies count={b.unreadReplies} />
                   {b.projectIds.length ? <div className="dx-bid-subnote font-weight-bold">{b.projectIds.join(', ')}</div> : null}
                   {b.messages > 1 ? <div className="dx-bid-subnote">{b.messages} messages</div> : null}
@@ -141,7 +161,7 @@ export default function BidListPage() {
                   <div className="dx-bid-subject" title={b.subject}>
                     {b.subject}
                   </div>
-                  {b.total > 0 ? <div className="dx-bid-subnote">Bid value {formatUsd(b.total)}</div> : null}
+                  {b.total > 0 ? <div className="dx-bid-subnote">Bid value {formatMoney(b.total, b.currency)}</div> : null}
                 </td>
                 <td>
                   <AssigneeSelect bid={b} onChanged={list.reload} />
@@ -152,6 +172,11 @@ export default function BidListPage() {
                 </td>
                 <td>
                   <BidStatusSelect bid={b} onChanged={list.reload} />
+                  {b.acknowledged ? (
+                    <AckStatus bid={b} now={now} className="dx-ack-row" />
+                  ) : (
+                    <AcknowledgeButton bid={b} onSent={list.reload} className="btn btn-outline-primary btn-sm btn-block dx-ack-btn" />
+                  )}
                 </td>
               </tr>
             ))}

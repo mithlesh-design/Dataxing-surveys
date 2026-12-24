@@ -1,18 +1,18 @@
-// Raise Order rules shared by the Project tab and the mock API: methodology, currency, the final N and CPI of each
-// market, the order value they give, and the minimum order value with its approval.
+// Raise Order rules shared by the Project tab and the mock API: methodology, the final N and CPI of each market,
+// the order value they give, and the minimum order value with its approval.
 //
 // form = {
 //   orderType,                         // methodology: an ORDER_TYPES code
 //   methodology,                       // required when orderType is ORDER_TYPE_OTHERS
-//   currency,                          // an ORDER_CURRENCIES code, USD by default
-//   currencyOther,                     // the currency when `currency` is CURRENCY_OTHERS, e.g. "AED"
-//   fxRate,                            // how much of the order currency 1 USD buys; not used for USD
+//   currency, currencyOther, fxRate,   // the bid's currency, from the specs (see currency.js and orderForm)
 //   n: { [groupId:market]: string },   // final N typed over the bid's N
 //   cpi: { [groupId:market]: string }, // final CPI typed over the bid's CPI, in the order currency
 //   notes,                             // notes for the PM (optional)
 // }
 // `n` and `cpi` only hold what was typed: every other market keeps its bid N and its bid CPI (converted at fxRate).
-import { BASE_CURRENCY, CURRENCY_OTHERS, MIN_ORDER_VALUE_USD, ORDER_CURRENCIES, ORDER_TYPE_OTHERS, ORDER_TYPES } from './constants';
+import { BASE_CURRENCY, MIN_ORDER_VALUE_USD, ORDER_TYPE_OTHERS, ORDER_TYPES } from './constants';
+import { currencyCode, currencyErrors, currencyFields, exchangeRate } from './currency';
+import { formatMoney } from './format';
 import { scopeRows, servicesTotal, specsTotal } from './specs';
 
 export const lineKey = (groupId, code) => `${groupId}:${code}`;
@@ -25,27 +25,17 @@ export const roundCents = (v) => Math.round(v * 100) / 100;
 export const blankOrderForm = () => ({
   orderType: '',
   methodology: '',
-  currency: BASE_CURRENCY,
-  currencyOther: '',
-  fxRate: '',
   n: {},
   cpi: {},
   notes: '',
 });
 
-// The order's currency: "USD", "INR" ... or what was typed for Others (a 3-letter code is upper-cased).
-export const orderCurrency = (form) => {
-  if (form.currency !== CURRENCY_OTHERS) return form.currency || BASE_CURRENCY;
-  const typed = str(form.currencyOther).trim();
-  return /^[a-z]{3}$/i.test(typed) ? typed.toUpperCase() : typed;
-};
+// The order form with the currency and exchange rate chosen on the Specs tab: the order is in the bid's currency.
+export const orderForm = (specs, form) => ({ ...form, ...currencyFields(specs) });
 
-// Order currency per 1 USD; NaN until a valid rate is entered.
-export const orderRate = (form) => {
-  if (orderCurrency(form) === BASE_CURRENCY) return 1;
-  const rate = num(form.fxRate);
-  return rate > 0 ? rate : NaN;
-};
+// The order's currency ("USD", "INR" ...) and how much of it 1 USD buys (NaN without a valid rate).
+export const orderCurrency = currencyCode;
+export const orderRate = exchangeRate;
 
 /**
  * One line per market of each target group: the bid's N and CPI (`bidCpi` in the order currency, NaN without a
@@ -97,6 +87,36 @@ export const withOrderValues = (specs, form) => {
 };
 
 /**
+ * The specs priced in their own currency, as every view of the bid shows them (matrix, services, rate card, quote
+ * email, Project tab, bid list): each CPI (from the rate card or typed), fee, flat discount and service converted
+ * at the exchange rate and rounded to the cent, so every total is the sum of the amounts shown. USD specs are
+ * rounded the same way. null while the currency or its rate is missing: nothing can be priced then.
+ */
+export const specsInCurrency = (specs) =>
+  currencyCode(specs) && Number.isFinite(exchangeRate(specs)) ? withOrderValues(specs, currencyFields(specs)) : null;
+
+// The bid value (sample cost plus additional services) in the bid's currency; NaN while it cannot be priced.
+export const bidTotal = (specs) => {
+  const priced = specsInCurrency(specs);
+  return priced ? roundCents(specsTotal(priced)) : NaN;
+};
+
+// A USD amount (the minimum order value, an approval) shown in the bid's currency with the USD it is:
+// "₹12,450.00 ($150.00)". `src` is the specs or an order form; USD, or no rate yet, gives "$150.00".
+export const usdInCurrency = (src, usd) => {
+  const code = currencyCode(src);
+  const rate = exchangeRate(src);
+  if (code === BASE_CURRENCY || !code || !Number.isFinite(rate)) return formatMoney(usd, BASE_CURRENCY);
+  return `${formatMoney(roundCents(usd * rate), code)} (${formatMoney(usd, BASE_CURRENCY)})`;
+};
+
+// "₹705,500.00", or "INR —" while there is no exchange rate.
+export const formatBidTotal = (specs) => {
+  const total = bidTotal(specs);
+  return Number.isFinite(total) ? formatMoney(total, currencyCode(specs)) : `${currencyCode(specs) || BASE_CURRENCY} —`;
+};
+
+/**
  * What the order is worth in its currency (`value`, of which `services` are the additional services), the same at
  * the bid's N and CPI (`bidValue`), and in USD (`valueUsd`), which the minimum order value is checked against.
  */
@@ -124,9 +144,7 @@ export const validateOrderForm = (specs, form) => {
   if (!ORDER_TYPES.some((t) => t.code === form.orderType)) errors.orderType = 'Choose a methodology.';
   else if (form.orderType === ORDER_TYPE_OTHERS && !str(form.methodology).trim()) errors.methodology = 'Enter the methodology.';
 
-  if (!ORDER_CURRENCIES.some((c) => c.code === form.currency)) errors.currency = 'Choose a currency.';
-  else if (!orderCurrency(form)) errors.currencyOther = 'Enter the currency.';
-  if (!Number.isFinite(orderRate(form))) errors.fxRate = 'Enter the exchange rate.';
+  Object.assign(errors, currencyErrors(form));
 
   orderLines(specs, form).forEach((l) => {
     const n = num(l.n);

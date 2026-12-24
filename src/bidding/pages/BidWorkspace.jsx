@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, Outlet, useNavigate, useParams } from 'react-router-dom';
+import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import Breadcrumb from '../../components/ui/Breadcrumb';
 import { RouteTabs } from '../../components/ui/Tabs';
 import { ErrorState, Spinner } from '../../components/ui/States';
@@ -10,13 +10,37 @@ import { SALES_READ_ONLY, canEditBids } from '../../data/users';
 import { formatDateTime } from '../../utils/format';
 import { biddingApi, subscribeToReplies } from '../api/biddingApi';
 import BidStatusSelect from '../components/BidStatusSelect';
-import { segmentLabel } from '../constants';
+import { AckStatus, AcknowledgeButton } from '../components/Acknowledge';
+import useNow from '../hooks/useNow';
+import { BID_STATUS, isClosedBid, segmentLabel } from '../constants';
 import { BIDDING_PATH, bidPath } from '../paths';
-import { placeQuote, quoteHtml } from '../quoteEmail';
+import { noQuoteMessage, placeQuote, quoteHtml } from '../quoteEmail';
 import { buildReply, isReplyDirty, isUnreadReply } from '../reply';
 import { mergeSavedSegments, specsFromBid, validateSpecs } from '../specs';
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+const CLOSED_TAB_TITLE = `Closed: the bid is ${BID_STATUS.CLOSED}, so its workflow has stopped`;
+
+// In place of the Specs / Project tab of a bid marked Bid Lost / Rejected / Passed.
+function ClosedStep({ bid, step, emailPath, canEdit }) {
+  return (
+    <div className="card dx-inner-card">
+      <div className="card-body text-center py-5">
+        <h5>{step === 'project' ? 'Project' : 'Specs'} is closed for this bid</h5>
+        <p className="text-muted mb-4">
+          {bid.code} is <strong>{BID_STATUS.CLOSED}</strong>
+          {bid.statusReason ? ` (${bid.statusReason})` : ''}, so its workflow stopped here. No specifications, pricing or orders are needed, and no
+          order or project can be created from it.
+          {canEdit ? ' To continue the bid, change its status.' : ''}
+        </p>
+        <Link to={emailPath} className="btn btn-primary rounded-pill px-3">
+          Go to Bid Email
+        </Link>
+      </div>
+    </div>
+  );
+}
 
 /**
  * Bid detail workspace: red header, Bid Email / Specs / Project tabs.
@@ -26,12 +50,14 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 export default function BidWorkspace() {
   const { bidId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const { toast, confirm, currentUser } = useApp();
   const [state, setState] = useState({ loading: true, error: '', notFound: false, bid: null });
   const [specsDraft, setSpecsDraft] = useState(null);
   const [savingSpecs, setSavingSpecs] = useState(false);
   const [reply, setReply] = useState(null);
   const lastSaved = useRef(null);
+  const now = useNow();
   const base = bidPath(bidId);
 
   const load = useCallback(async () => {
@@ -78,7 +104,10 @@ export default function BidWorkspace() {
     });
   }, [savedSpecs]);
 
-  const specsDirty = Boolean(specsDraft && savedSpecs) && !same(specsDraft, savedSpecs);
+  const closed = isClosedBid(bid);
+  // A closed bid's Specs cannot be saved, so an unsaved draft no longer holds anyone on the page (it comes back if
+  // the bid is reopened).
+  const specsDirty = !closed && Boolean(specsDraft && savedSpecs) && !same(specsDraft, savedSpecs);
   const replyDirty = isReplyDirty(reply);
 
   let leaveMessage = 'You have an unsent email draft. Leave and discard it?';
@@ -125,7 +154,7 @@ export default function BidWorkspace() {
   const copyQuoteToEmail = () => {
     const quote = quoteHtml(specsDraft);
     if (!quote) {
-      toast('warning', 'Select a market and enter its N, plus LOI and IR (or a manual CPI), for at least one target group first.');
+      toast('warning', noQuoteMessage(specsDraft));
       return;
     }
     const draft = reply || buildReply('reply', bid, currentUser.name, specsDraft);
@@ -174,9 +203,19 @@ export default function BidWorkspace() {
       dot: replyDirty ? 'warning' : null,
       dotTitle: 'Unsent email draft',
     },
-    { to: 'specs', label: 'Specs', count: specsDraft.columns.length, dot: specsDirty ? 'warning' : null, dotTitle: 'Unsaved changes' },
-    { to: 'project', label: 'Project', count: bid.orderCount || undefined },
+    {
+      to: 'specs',
+      label: 'Specs',
+      count: specsDraft.columns.length,
+      dot: specsDirty ? 'warning' : null,
+      dotTitle: 'Unsaved changes',
+      disabled: closed,
+      disabledTitle: CLOSED_TAB_TITLE,
+    },
+    { to: 'project', label: 'Project', count: bid.orderCount || undefined, disabled: closed, disabledTitle: CLOSED_TAB_TITLE },
   ];
+  const step = location.pathname.split('/').pop();
+  const stepClosed = closed && (step === 'specs' || step === 'project');
 
   const context = {
     bid,
@@ -214,7 +253,12 @@ export default function BidWorkspace() {
           </div>
           <div className="dx-workspace-actions">
             <BidStatusSelect bid={bid} onChanged={setBid} label="Status" className="dx-head-status" reasonStyle="badge" />
-            {canEdit ? (
+            {bid.acknowledgements?.length ? (
+              <AckStatus bid={bid} now={now} className="dx-ack-head" />
+            ) : (
+              <AcknowledgeButton bid={bid} onSent={setBid} className="btn btn-light btn-sm" />
+            )}
+            {canEdit && !closed ? (
               <button
                 type="button"
                 className="btn btn-light btn-sm"
@@ -235,9 +279,17 @@ export default function BidWorkspace() {
           {SALES_READ_ONLY} Ask a Manager / TL for changes.
         </div>
       )}
+      {closed ? (
+        <div className="alert alert-secondary dx-bid-closed-note" role="status">
+          <strong>Workflow stopped.</strong> {bid.code} is {BID_STATUS.CLOSED}
+          {bid.statusReason ? ` (${bid.statusReason})` : ''}
+          {bid.closedAt ? ` since ${formatDateTime(bid.closedAt)}${bid.closedBy ? ` by ${bid.closedBy}` : ''}` : ''}. Specs, Project, orders and
+          projects are closed. The Bid Email tab and the bid&rsquo;s history stay available.
+        </div>
+      ) : null}
       <RouteTabs items={tabs} label="Bid sections" />
       <div className="dx-tab-panel">
-        <Outlet context={context} />
+        {stepClosed ? <ClosedStep bid={bid} step={step} emailPath={`${base}/email`} canEdit={canEdit} /> : <Outlet context={context} />}
       </div>
     </>
   );

@@ -16,7 +16,7 @@ export default function useBidList({ exportColumns }) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [reloadKey, setReloadKey] = useState(0);
-  const [state, setState] = useState({ loading: true, error: '', items: [], total: 0, stageCounts: {}, loaded: false });
+  const [state, setState] = useState({ loading: true, error: '', items: [], total: 0, stageCounts: {}, newCounts: {}, loaded: false });
   const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
@@ -31,7 +31,7 @@ export default function useBidList({ exportColumns }) {
           setPage(totalPages);
           return;
         }
-        setState({ loading: false, error: '', items: res.items, total: res.total, stageCounts: res.stageCounts, loaded: true });
+        setState({ loading: false, error: '', items: res.items, total: res.total, stageCounts: res.stageCounts, newCounts: res.newCounts, loaded: true });
       })
       .catch((err) => {
         if (!cancelled) setState((s) => ({ ...s, loading: false, error: err.message }));

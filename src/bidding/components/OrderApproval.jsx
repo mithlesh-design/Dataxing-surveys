@@ -6,19 +6,19 @@ import { canApproveOrders } from '../../data/users';
 import { formatDateTime } from '../../utils/format';
 import { biddingApi } from '../api/biddingApi';
 import { MIN_ORDER_VALUE_USD, ORDER_APPROVERS } from '../constants';
-import { formatUsd } from '../format';
-import { approvalState } from '../raiseOrder';
+import { approvalState, usdInCurrency } from '../raiseOrder';
 import AutoTextarea from './AutoTextarea';
-
-const MIN = formatUsd(MIN_ORDER_VALUE_USD);
 
 /**
  * Minimum order value check below the order value: orders under MIN_ORDER_VALUE_USD need an approved request
  * before they can be raised. Shows the request form, the pending request (with the approver's decision, which only
- * a Manager / TL can record) or the outcome. `value` is the order value in USD at the final N and CPIs entered.
+ * a Manager / TL can record) or the outcome. `value` is the order value in USD at the final N and CPIs entered; the
+ * minimum and the approvals are in USD too, and are shown in the order's currency (`form`) with their USD amount.
  */
-export default function OrderApproval({ bid, value, onBidChange }) {
+export default function OrderApproval({ bid, value, form, onBidChange }) {
   const { toast, currentUser } = useApp();
+  const money = (usd) => usdInCurrency(form || {}, usd);
+  const min = money(MIN_ORDER_VALUE_USD);
   const approval = bid.orderApproval || null;
   const status = approvalState(approval, value);
   const canDecide = canApproveOrders(currentUser);
@@ -59,7 +59,7 @@ export default function OrderApproval({ bid, value, onBidChange }) {
     const ok = await call(
       'request',
       () => biddingApi.requestOrderApproval(bid.id, { amount: value, approver, reason }, currentUser.name),
-      `Approval requested from ${approver} for ${formatUsd(value)}.`,
+      `Approval requested from ${approver} for ${money(value)}.`,
     );
     if (ok) {
       setReason('');
@@ -71,7 +71,7 @@ export default function OrderApproval({ bid, value, onBidChange }) {
     call(
       approve ? 'approve' : 'reject',
       () => biddingApi.decideOrderApproval(bid.id, { approve, note }, currentUser.name),
-      approve ? `Approved: an order of ${formatUsd(approval.amount)} can now be raised.` : 'Approval request rejected.',
+      approve ? `Approved: an order of ${money(approval.amount)} can now be raised.` : 'Approval request rejected.',
     );
 
   const withdraw = () => call('withdraw', () => biddingApi.withdrawOrderApproval(bid.id, currentUser.name), 'Approval request withdrawn.');
@@ -105,7 +105,7 @@ export default function OrderApproval({ bid, value, onBidChange }) {
       </div>
       <button type="button" className="btn btn-warning btn-sm mr-2" onClick={sendRequest} disabled={Boolean(busy)}>
         {busy === 'request' ? <ButtonSpinner /> : null}
-        Send request for {formatUsd(value)}
+        Send request for {money(value)}
       </button>
       <button type="button" className="btn btn-light btn-sm" onClick={() => setRequesting(false)} disabled={Boolean(busy)}>
         Cancel
@@ -127,11 +127,11 @@ export default function OrderApproval({ bid, value, onBidChange }) {
       <div className="alert alert-info py-2 small dx-bid-approval" role="status">
         <div className="font-weight-bold">Approval pending &middot; {approval.approver}</div>
         <div>
-          Order of {formatUsd(approval.amount)} (below the {MIN} minimum), requested by {approval.requestedBy}, {formatDateTime(approval.requestedAt)}.
+          Order of {money(approval.amount)} (below the {min} minimum), requested by {approval.requestedBy}, {formatDateTime(approval.requestedAt)}.
         </div>
         <div className="dx-bid-approval-reason">Reason: {approval.reason}</div>
         {Math.abs(value - approval.amount) >= 0.005 ? (
-          <div className="text-danger mt-1">The order value is now {formatUsd(value)}; the request is for {formatUsd(approval.amount)}.</div>
+          <div className="text-danger mt-1">The order value is now {money(value)}; the request is for {money(approval.amount)}.</div>
         ) : null}
         <div className="dx-bid-approval-decide">
           <span className="dx-mini-label d-block">Approver decision ({approval.approver})</span>
@@ -170,7 +170,7 @@ export default function OrderApproval({ bid, value, onBidChange }) {
       <div className="alert alert-success py-2 small dx-bid-approval" role="status">
         <div className="font-weight-bold">Approved by {approval.approver}</div>
         <div>
-          {formatDateTime(approval.decidedAt)} &middot; covers an order of {formatUsd(approval.amount)} or more (below the {MIN} minimum).
+          {formatDateTime(approval.decidedAt)} &middot; covers an order of {money(approval.amount)} or more (below the {min} minimum).
         </div>
         {approval.decisionNote ? <div className="dx-bid-approval-reason">Note: {approval.decisionNote}</div> : null}
       </div>
@@ -180,7 +180,7 @@ export default function OrderApproval({ bid, value, onBidChange }) {
   let tone = 'warning';
   let message = (
     <>
-      The minimum order value is <strong>{MIN}</strong>; this order is <strong>{formatUsd(value)}</strong>. Orders below the minimum need approval
+      The minimum order value is <strong>{min}</strong>; this order is <strong>{money(value)}</strong>. Orders below the minimum need approval
       before they can be raised.
     </>
   );
@@ -189,15 +189,15 @@ export default function OrderApproval({ bid, value, onBidChange }) {
     tone = 'danger';
     message = (
       <>
-        <strong>{approval.approver} rejected</strong> an order of {formatUsd(approval.amount)} ({formatDateTime(approval.decidedAt)})
-        {approval.decisionNote ? `: ${approval.decisionNote}` : '.'} Change the final N or CPIs to reach {MIN}, or request approval again.
+        <strong>{approval.approver} rejected</strong> an order of {money(approval.amount)} ({formatDateTime(approval.decidedAt)})
+        {approval.decisionNote ? `: ${approval.decisionNote}` : '.'} Change the final N or CPIs to reach {min}, or request approval again.
       </>
     );
     action = 'Request again';
   } else if (status === 'outdated') {
     message = (
       <>
-        {approval.approver} approved an order of {formatUsd(approval.amount)} or more, but this order is now <strong>{formatUsd(value)}</strong>.
+        {approval.approver} approved an order of {money(approval.amount)} or more, but this order is now <strong>{money(value)}</strong>.
         Request approval for the new value.
       </>
     );

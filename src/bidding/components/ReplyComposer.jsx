@@ -4,9 +4,9 @@ import { Field } from '../../components/ui/FormBits';
 import { ButtonSpinner } from '../../components/ui/States';
 import { useApp } from '../../context/AppContext';
 import { biddingApi } from '../api/biddingApi';
-import { BID_STATUS, BIDS_INBOX, BIDS_INBOX_NAME } from '../constants';
+import { BID_STATUS, BIDS_INBOX, BIDS_INBOX_NAME, isClosedBid } from '../constants';
 import { emailListError, outgoingCc, parseEmailList } from '../format';
-import { buildEmailContent, buildQuoteSubject, htmlToText, placeQuote, quoteHtml, subjectCore } from '../quoteEmail';
+import { buildEmailContent, buildQuoteSubject, htmlToText, noQuoteMessage, placeQuote, quoteHtml, subjectCore } from '../quoteEmail';
 import { COMPOSE_MODES, buildReply, canReplyAll, isReplyDirty } from '../reply';
 import EmailFrame from './EmailFrame';
 import RichTextEditor from './RichTextEditor';
@@ -115,7 +115,7 @@ export default function ReplyComposer({ bid, reply, setReply, specs, specsDirty,
   const addQuote = () => {
     const quote = quoteHtml(specs);
     if (!quote) {
-      toast('warning', 'Select a market and enter its N, plus LOI and IR (or a manual CPI), for at least one target group on the Specs tab first.');
+      toast('warning', noQuoteMessage(specs, ' on the Specs tab'));
       return;
     }
     if (editorRef.current) editorRef.current.insertQuote(quote);
@@ -164,6 +164,8 @@ export default function ReplyComposer({ bid, reply, setReply, specs, specsDirty,
   };
 
   const ordered = bid.status === BID_STATUS.ORDERED;
+  // A bid marked Bid Lost / Rejected / Passed is not quoted or submitted any more; it can still be answered.
+  const closed = isClosedBid(bid);
 
   return (
     <section ref={sectionRef} className="dx-bid-composer" aria-label="Compose email">
@@ -224,14 +226,18 @@ export default function ReplyComposer({ bid, reply, setReply, specs, specsDirty,
       </Field>
       <Field label="Message" required htmlFor="rc-body" error={err('body')} className="mb-2">
         <div className="d-flex align-items-center justify-content-between flex-wrap mb-2 dx-bid-composer-tools">
-          <div className="d-flex align-items-center flex-wrap">
-            <button type="button" className="btn btn-outline-secondary btn-sm mr-2" onClick={addQuote}>
-              Insert Quote from Specs
-            </button>
-            <small className="text-muted">
-              Adds the pricing tables at the cursor; inserting again replaces them{specsDirty ? ' (includes unsaved Specs changes)' : ''}.
-            </small>
-          </div>
+          {closed ? (
+            <small className="text-muted">The bid is {BID_STATUS.CLOSED}: it is not quoted.</small>
+          ) : (
+            <div className="d-flex align-items-center flex-wrap">
+              <button type="button" className="btn btn-outline-secondary btn-sm mr-2" onClick={addQuote}>
+                Insert Quote from Specs
+              </button>
+              <small className="text-muted">
+                Adds the pricing tables at the cursor; inserting again replaces them{specsDirty ? ' (includes unsaved Specs changes)' : ''}.
+              </small>
+            </div>
+          )}
           <button
             type="button"
             className={`btn btn-sm ${preview ? 'btn-dark' : 'btn-outline-dark'}`}
@@ -257,16 +263,18 @@ export default function ReplyComposer({ bid, reply, setReply, specs, specsDirty,
             {sending === 'send' ? <ButtonSpinner /> : <Icon name="send" size={15} className="mr-1" />}
             Send
           </button>
-          <button
-            type="button"
-            className="btn btn-primary rounded-pill px-3"
-            onClick={() => send(true)}
-            disabled={!!sending || ordered}
-            title={ordered ? 'This bid is already Ordered.' : undefined}
-          >
-            {sending === 'submit' ? <ButtonSpinner /> : null}
-            Send &amp; Mark Bid Submitted
-          </button>
+          {closed ? null : (
+            <button
+              type="button"
+              className="btn btn-primary rounded-pill px-3"
+              onClick={() => send(true)}
+              disabled={!!sending || ordered}
+              title={ordered ? 'This bid is already Ordered.' : undefined}
+            >
+              {sending === 'submit' ? <ButtonSpinner /> : null}
+              Send &amp; Mark Bid Submitted
+            </button>
+          )}
         </div>
       </div>
       {showErrors && Object.keys(errors).length ? <small className="text-danger d-block mt-2">Fix the highlighted fields to send.</small> : null}

@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { formatDateTime, formatLogWhen } from '../../utils/format';
-import { formatUsd } from '../format';
-import { specsTotal } from '../specs';
+import { formatBidTotal } from '../raiseOrder';
+import { BID_STATUS, isClosedBid } from '../constants';
 import AssigneeSelect from './AssigneeSelect';
 import { StatusBadge, Turnaround } from './BidBits';
 import SegmentSelect from './SegmentSelect';
@@ -14,10 +14,11 @@ const LOG_BADGE = {
   email: 'badge-dark',
   order: 'badge-success',
   reply: 'badge-danger',
+  acknowledged: 'badge-info',
 };
 
 // Right-hand "Bid details" card on the Bid Email tab.
-export function BidInfoCard({ bid, savedSpecs, onChanged, specsPath, now }) {
+export function BidInfoCard({ bid, savedSpecs, specsDraft, onChanged, specsPath, now }) {
   return (
     <div className="card dx-inner-card mb-4">
       <div className="card-body">
@@ -36,7 +37,7 @@ export function BidInfoCard({ bid, savedSpecs, onChanged, specsPath, now }) {
           </dd>
           <dt>Segment</dt>
           <dd>
-            <SegmentSelect id="bid-info-segment" bid={bid} onChanged={onChanged} />
+            <SegmentSelect id="bid-info-segment" bid={bid} specsDraft={specsDraft} onChanged={onChanged} locked={isClosedBid(bid)} />
           </dd>
           <dt>
             <label htmlFor="bid-info-owner" className="mb-0">
@@ -58,7 +59,7 @@ export function BidInfoCard({ bid, savedSpecs, onChanged, specsPath, now }) {
             </div>
           </dd>
           <dt>Bid value</dt>
-          <dd>{formatUsd(specsTotal(savedSpecs))}</dd>
+          <dd>{formatBidTotal(savedSpecs)}</dd>
           {bid.orders.length ? (
             <>
               <dt>Orders</dt>
@@ -66,9 +67,18 @@ export function BidInfoCard({ bid, savedSpecs, onChanged, specsPath, now }) {
             </>
           ) : null}
         </dl>
-        <Link to={specsPath} className="btn btn-primary rounded-pill px-3 btn-block mt-3">
-          Configure Specs &rarr;
-        </Link>
+        {isClosedBid(bid) ? (
+          <>
+            <button type="button" className="btn btn-secondary rounded-pill px-3 btn-block mt-3" disabled aria-disabled="true">
+              Specs Closed
+            </button>
+            <small className="text-muted d-block mt-2">The bid is {BID_STATUS.CLOSED}: no specifications or pricing are needed.</small>
+          </>
+        ) : (
+          <Link to={specsPath} className="btn btn-primary rounded-pill px-3 btn-block mt-3">
+            Configure Specs &rarr;
+          </Link>
+        )}
       </div>
     </div>
   );

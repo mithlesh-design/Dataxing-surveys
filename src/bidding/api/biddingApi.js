@@ -15,7 +15,7 @@ import {
   pmEmail,
   userByName,
 } from '../../data/users';
-import { toYmd } from '../../utils/format';
+import { formatDateTime, toYmd } from '../../utils/format';
 import { uuid } from '../../utils/ids';
 import {
   BASE_CURRENCY,
@@ -25,12 +25,16 @@ import {
   BID_STATUSES,
   BIDS_INBOX,
   BIDS_INBOX_NAME,
+  CLOSED_LOCKED,
   DOCUMENT_TYPES,
+  LEGACY_CLOSED_STATUSES,
   MAX_DOCUMENTS,
+  MAX_TARGET_GROUPS,
   MIN_ORDER_VALUE_USD,
   ORDER_APPROVERS,
   ORDER_TYPE_OTHERS,
   UNASSIGNED,
+  isClosedBid,
   needsReason,
   normalizeDevices,
   normalizeSegments,
@@ -40,6 +44,7 @@ import { DEFAULT_RATE_CARD } from '../rateCards';
 import {
   DEFAULT_INCLUDE,
   emptySpecs,
+  groupsForSegments,
   normalizeColumn,
   normalizeRow,
   isBlankService,
@@ -47,13 +52,14 @@ import {
   quotedServices,
   quoteText,
   scopeRows,
+  settleOverallN,
   specsFromBid,
   specsSegments,
   specsShapeError,
   specsTotal,
   validateSpecs,
 } from '../specs';
-import { emailListError, formatMoney, formatUsd, isEmail, outgoingCc, parseEmailList, randomBidCode, statusText, withSalesCc } from '../format';
+import { emailListError, formatMoney, isEmail, isNewBid, outgoingCc, parseEmailList, randomBidCode, statusText, withSalesCc } from '../format';
 import { buildEmailContent, buildQuoteSubject, refsInSubject } from '../quoteEmail';
 import { assignmentEmail } from '../assignmentEmail';
 import {
@@ -70,8 +76,23 @@ import {
   orderTypeLabel,
   originalCodes,
 } from '../orders';
-import { approvalState, blankOrderForm, orderLines, orderPricing, roundCents, validateOrderForm, withOrderValues } from '../raiseOrder';
-import { isUnreadReply, replySnippet } from '../reply';
+import {
+  approvalState,
+  bidTotal,
+  blankOrderForm,
+  formatBidTotal,
+  orderForm,
+  orderLines,
+  orderPricing,
+  roundCents,
+  specsInCurrency,
+  usdInCurrency,
+  validateOrderForm,
+  withOrderValues,
+} from '../raiseOrder';
+import { currencyCode, currencyFields, exchangeRate, isForeign, rateLabel } from '../currency';
+import { closingEmail, isUnreadReply, replySnippet } from '../reply';
+import { ackDuration, acknowledgementEmail, acknowledgementsOf, canAcknowledge, latestAck } from '../acknowledgement';
 import { DEMO_REPLY, buildBiddingSeed, inboundMessage, inboxSeed } from './seed';
 
 const DB_KEY = 'dx-bidding-db';
@@ -163,7 +184,12 @@ const uniqueBidCode = (taken) => {
 const freshDb = () => {
   const taken = new Set();
   const seeded = buildBiddingSeed({
-    quoteFor: (bid) => quoteText(specsFromBid(bid)),
+    // Seeded replies quote the bid in its own currency, like the HTML quotes.
+    quoteFor: (bid) => {
+      const specs = specsFromBid(bid);
+      const priced = specsInCurrency(specs);
+      return priced ? quoteText(priced, currencyCode(specs)) : '';
+    },
     codeFor: () => uniqueBidCode(taken),
     nextProjectNumber,
   });
@@ -188,6 +214,14 @@ const loadDb = () => {
       const parsed = JSON.parse(raw);
       if (parsed.version === DB_VERSION) {
         db = parsed;
+        // Bid Lost and Bid Rejected became one status: bids saved before that are read as Bid Lost / Rejected / Passed.
+        const legacy = db.bids.filter((b) => LEGACY_CLOSED_STATUSES.includes(b.status));
+        if (legacy.length) {
+          legacy.forEach((b) => {
+            b.status = BID_STATUS.CLOSED;
+          });
+          persist();
+        }
         return db;
       }
     }
@@ -247,6 +281,33 @@ const log = (bid, who, type, text) => {
 
 const ordersOf = (state, bidId) => state.orders.filter((o) => o.bidId === bidId);
 
+// A bid marked Bid Lost / Rejected / Passed has stopped: its specs, orders and projects cannot move on.
+const requireOpen = (bid) => {
+  if (isClosedBid(bid)) throw new ApiError(CLOSED_LOCKED, { status: 409 });
+};
+
+// Adds an email sent to the client by the system (acknowledgement, closing email) to the bid's thread, as a reply
+// to the client's latest email. `email` is { to, cc, subject, html, text }; `extra` marks what it is.
+const pushClientNotice = (bid, who, email, extra = {}) => {
+  const message = {
+    id: uuid(),
+    direction: 'out',
+    from: { name: BIDS_INBOX_NAME, email: BIDS_INBOX },
+    to: email.to,
+    cc: email.cc,
+    at: new Date().toISOString(),
+    subject: email.subject,
+    body: email.text,
+    html: email.html,
+    attachments: [],
+    sentBy: who,
+    inReplyTo: bid.thread.filter((m) => m.direction === 'in').pop()?.id || null,
+    ...extra,
+  };
+  bid.thread.push(message);
+  return message;
+};
+
 // Full bid as the detail workspace sees it: stored fields plus its orders.
 const view = (state, bid) => {
   const orders = ordersOf(state, bid.id);
@@ -254,6 +315,9 @@ const view = (state, bid) => {
 };
 
 // Row shape for the Bids Q table and CSV export.
+// What a bid is worth, for the bid list: in its currency, with the currency's code, and in USD.
+const bidValues = (specs) => ({ currency: currencyCode(specs), total: bidTotal(specs), totalUsd: roundCents(specsTotal(specs)) });
+
 const summarize = (state, b, who) => ({
   id: b.id,
   code: b.code,
@@ -263,13 +327,18 @@ const summarize = (state, b, who) => ({
   subject: b.subject,
   segments: b.segments,
   assignedTo: b.assignedTo,
+  isNew: isNewBid(b),
   status: b.status,
   statusReason: b.statusReason,
   receivedAt: b.receivedAt,
   submittedAt: b.submittedAt,
   messages: b.thread.length,
   unreadReplies: b.thread.filter((m) => isUnreadReply(m, who)).length,
-  total: specsTotal(specsFromBid(b)),
+  // The acknowledgements sent to the client (see acknowledgement.js): the latest commitment and how many were sent.
+  acknowledgements: acknowledgementsOf(b).map(({ id, at, who: by, label, minutes, dueAt }) => ({ id, at, who: by, label, minutes, dueAt })),
+  acknowledged: Boolean(latestAck(b)),
+  // The bid value in the bid's currency (NaN while it has no rate), and in USD.
+  ...bidValues(specsFromBid(b)),
   orderCount: ordersOf(state, b.id).length,
   projectIds: ordersOf(state, b.id).map((o) => o.projectId),
 });
@@ -398,6 +467,8 @@ const orderRow = (state, o) => {
     bidOwner: o.bidOwner ?? bid?.assignedTo ?? '',
     bidReceivedAt: bid?.receivedAt || null,
     bidExists: Boolean(bid),
+    // The bid was marked Bid Lost / Rejected / Passed: no project can be created from the order.
+    bidClosed: isClosedBid(bid),
     notes: o.notes || '',
     methodology: o.methodology || '',
     currency: o.currency || BASE_CURRENCY,
@@ -487,6 +558,8 @@ const newBid = (state, { client, contactName, contactEmail, subject, segments, a
     subject,
     segments,
     assignedTo,
+    // When the bid was first assigned: from then on it is no longer a new bid.
+    firstAssignedAt: assignedTo ? receivedAt : null,
     status: BID_STATUS.IN_PROGRESS,
     statusReason: '',
     receivedAt,
@@ -504,6 +577,14 @@ const setBidStatus = (bid, status, reason, who) => {
   if (status === BID_STATUS.SUBMITTED && !bid.submittedAt) bid.submittedAt = new Date().toISOString();
   const after = statusText(bid.status, bid.statusReason);
   if (before !== after) log(bid, who, 'status', `Status changed from ${before} to ${after}`);
+  // When the bid stopped, and who stopped it (cleared when it is reopened).
+  if (status !== BID_STATUS.CLOSED) {
+    bid.closedAt = null;
+    bid.closedBy = null;
+  } else if (!bid.closedAt) {
+    bid.closedAt = new Date().toISOString();
+    bid.closedBy = who;
+  }
 };
 
 const requireAssigned = (bid) => {
@@ -568,15 +649,16 @@ const applyProjectMarkets = (state, order, markets, who) => {
 };
 
 export const biddingApi = {
-  // stageCounts are computed before the stage filter so every quick-filter pill can show its size.
-  // `who` is the user the unread replies are counted for.
+  // stageCounts (and newCounts, the new bids among them) are computed before the stage filter so every
+  // quick-filter pill can show its size. `who` is the user the unread replies are counted for.
   list: ({ filters = {}, stage = '', page = 1, pageSize = 10 } = {}, who) =>
     request((state) => {
       const all = sortedFiltered(state, filters);
       const stageCounts = Object.fromEntries(BID_STAGES.map((s) => [s.value, all.filter((b) => inStage(b, s.value)).length]));
+      const newCounts = Object.fromEntries(BID_STAGES.map((s) => [s.value, all.filter((b) => inStage(b, s.value) && isNewBid(b)).length]));
       const rows = stage ? all.filter((b) => inStage(b, stage)) : all;
       const start = (page - 1) * pageSize;
-      return { items: rows.slice(start, start + pageSize).map((b) => summarize(state, b, who)), total: rows.length, stageCounts };
+      return { items: rows.slice(start, start + pageSize).map((b) => summarize(state, b, who)), total: rows.length, stageCounts, newCounts };
     }),
 
   exportAll: ({ filters, stage = '' } = {}) =>
@@ -708,6 +790,7 @@ export const biddingApi = {
       if (bid.assignedTo !== next) {
         if (!canAssignBid(user, bid)) throw new ApiError(ASSIGNMENT_LOCKED, { status: 403 });
         bid.assignedTo = next;
+        if (next && !bid.firstAssignedAt) bid.firstAssignedAt = new Date().toISOString();
         log(bid, who, 'assign', next ? `Assigned to ${next}` : 'Unassigned');
       }
       return view(state, bid);
@@ -718,19 +801,28 @@ export const biddingApi = {
     mutate((state) => {
       requireSales(who);
       const bid = findBid(state, id);
+      requireOpen(bid);
       const segments = normalizeSegments(list);
       if (!segments.length) throw new ApiError('Choose at least one segment.', { field: 'segments' });
       if (bid.segments.join() !== segments.join()) {
         log(bid, who, 'specs', `Segment changed from ${segmentLabel(bid.segments)} to ${segmentLabel(segments)}`);
       }
+      // One target group per segment: new segments get their own group, groups of removed segments go.
+      const columns = groupsForSegments(bid.specs.columns, segments, bid.specs.rows || []);
+      if (columns.length > MAX_TARGET_GROUPS) throw new ApiError(`Up to ${MAX_TARGET_GROUPS} target groups. Remove one on the Specs tab first.`, { status: 409 });
+      const ids = new Set(bid.specs.columns.map((c) => c.id));
+      const added = columns.filter((c) => !ids.has(c.id)).map((c) => c.label);
+      const removed = bid.specs.columns.filter((c) => !columns.some((n) => n.id === c.id)).map((c) => c.label || 'Unnamed target group');
+      if (added.length) log(bid, who, 'specs', `Target group added: ${added.join(', ')}`);
+      if (removed.length) log(bid, who, 'specs', `Target group removed: ${removed.join(', ')}`);
       bid.segments = segments;
-      bid.specs.columns.forEach((c) => {
-        c.segments = [...segments];
-      });
+      bid.specs.columns = columns.map((c) => normalizeColumn(c, (bid.specs.rows || []).map(normalizeRow)));
       return view(state, bid);
     }),
 
-  setStatus: (id, status, reason, who) =>
+  // Bid Lost / Rejected / Passed stops the bid's workflow; with notifyClient the client is emailed on the bid's thread
+  // that we cannot go ahead (reply.closingEmail). Any other status reopens a closed bid.
+  setStatus: (id, status, reason, who, { notifyClient = false } = {}) =>
     mutate((state) => {
       requireSales(who);
       const bid = findBid(state, id);
@@ -740,7 +832,18 @@ export const biddingApi = {
       if (status === BID_STATUS.ORDERED && !ordersOf(state, id).length) {
         throw new ApiError('Raise an order on the Project tab to mark this bid Ordered.', { status: 409 });
       }
+      const closing = status === BID_STATUS.CLOSED && !isClosedBid(bid);
       setBidStatus(bid, status, why, who);
+      // No order can be raised any more, so an approval request still waiting for a decision is withdrawn.
+      if (closing && bid.orderApproval?.status === 'pending') {
+        log(bid, who, 'order', `Approval request for ${usdInCurrency(specsFromBid(bid), bid.orderApproval.amount)} withdrawn: the bid was closed`);
+        bid.orderApproval = null;
+      }
+      if (closing && notifyClient) {
+        const email = closingEmail(view(state, bid), who);
+        pushClientNotice(bid, who, email, { closing: true });
+        log(bid, who, 'email', `Closing email sent to ${email.to.join(', ')}: unable to proceed with this request`);
+      }
       return view(state, bid);
     }),
 
@@ -749,14 +852,16 @@ export const biddingApi = {
     mutate((state) => {
       requireSales(who);
       const bid = findBid(state, id);
+      requireOpen(bid);
       const rows = (Array.isArray(specs.rows) ? specs.rows : []).map(normalizeRow);
       const next = {
         rateCardId: bid.specs?.rateCardId || DEFAULT_RATE_CARD,
         include: { ...DEFAULT_INCLUDE, ...(specs.include || {}) },
         rows,
-        columns: (Array.isArray(specs.columns) ? specs.columns : []).map((c) => normalizeColumn(c, rows)),
+        columns: (Array.isArray(specs.columns) ? specs.columns : []).map((c) => settleOverallN(normalizeColumn(c, rows))),
         fieldworkDays: String(specs.fieldworkDays ?? '').trim(),
         devices: normalizeDevices(specs.devices),
+        ...currencyFields(specs),
         services: (Array.isArray(specs.services) ? specs.services : []).map(normalizeService).filter((sv) => !isBlankService(sv)),
       };
       const shapeError = specsShapeError(next);
@@ -766,6 +871,10 @@ export const biddingApi = {
       if (bid.segments.join() !== segments.join()) {
         log(bid, who, 'specs', `Segment changed from ${segmentLabel(bid.segments)} to ${segmentLabel(segments)}`);
       }
+      const before = currencyFields(bid.specs || {});
+      if (currencyCode(before) !== currencyCode(next) || exchangeRate(before) !== exchangeRate(next)) {
+        log(bid, who, 'specs', isForeign(next) ? `Currency set to ${currencyCode(next)} at ${rateLabel(next)}` : `Currency set to ${BASE_CURRENCY}`);
+      }
       bid.segments = segments;
       bid.specs = next;
       const groups = next.columns.length;
@@ -774,7 +883,7 @@ export const biddingApi = {
         bid,
         who,
         'specs',
-        `Specs saved: ${groups} target group${groups === 1 ? '' : 's'}, ${markets} market${markets === 1 ? '' : 's'}, total ${formatUsd(specsTotal(specsFromBid(bid)))}`,
+        `Specs saved: ${groups} target group${groups === 1 ? '' : 's'}, ${markets} market${markets === 1 ? '' : 's'}, total ${formatBidTotal(specsFromBid(bid))}`,
       );
       return view(state, bid);
     }),
@@ -801,6 +910,7 @@ export const biddingApi = {
         if (markSubmitted && bid.status === BID_STATUS.ORDERED) {
           throw new ApiError('This bid is already Ordered.', { status: 409 });
         }
+        if (markSubmitted) requireOpen(bid);
         const to = parseEmailList(message.to);
         const inReplyTo = bid.thread.filter((m) => m.direction === 'in').pop()?.id || null;
         if (markRead(bid, who)) setTimeout(repliesChanged);
@@ -823,6 +933,51 @@ export const biddingApi = {
           setBidStatus(bid, BID_STATUS.SUBMITTED, '', who);
           queueDemoReply(state, bid, subject);
         }
+        return view(state, bid);
+      },
+      { min: 600, max: 1000 },
+    ),
+
+  // Acknowledge: tells the client the bid is being reviewed and when they will hear back ({ amount, unit }, e.g.
+  // 2 hours). The email answers the client's latest email on the bid's thread; it and the committed response
+  // time are kept in bid.acknowledgements. A bid can be acknowledged again (to give a new time) until its quote is sent.
+  acknowledge: (id, { amount, unit } = {}, who) =>
+    mutate(
+      (state) => {
+        requireSales(who);
+        const bid = findBid(state, id);
+        if (!canAcknowledge(bid)) {
+          throw new ApiError(
+            bid.submittedAt ? 'The quote has already been sent for this bid, so it no longer needs an acknowledgement.' : `Only bids in ${BID_STATUS.IN_PROGRESS} can be acknowledged.`,
+            { status: 409 },
+          );
+        }
+        const duration = ackDuration(amount, unit);
+        if (duration.error) throw new ApiError(duration.error, { field: 'duration' });
+        const email = acknowledgementEmail(view(state, bid), who, duration);
+        const at = new Date();
+        const dueAt = new Date(at.getTime() + duration.minutes * 60000).toISOString();
+        const messageId = pushClientNotice(bid, who, email, { at: at.toISOString(), ack: { label: duration.label, dueAt } }).id;
+        bid.acknowledgements = [
+          ...acknowledgementsOf(bid),
+          {
+            id: uuid(),
+            at: at.toISOString(),
+            who,
+            amount: duration.amount,
+            unit: duration.unit,
+            minutes: duration.minutes,
+            label: duration.label,
+            dueAt,
+            to: email.to,
+            cc: email.cc,
+            subject: email.subject,
+            body: email.text,
+            html: email.html,
+            messageId,
+          },
+        ];
+        log(bid, who, 'acknowledged', `Acknowledgement sent to ${email.to.join(', ')}: update within the next ${duration.label} (by ${formatDateTime(dueAt)})`);
         return view(state, bid);
       },
       { min: 600, max: 1000 },
@@ -878,10 +1033,13 @@ export const biddingApi = {
     mutate((state) => {
       requireSales(who);
       const bid = findBid(state, id);
+      requireOpen(bid);
       requireAssigned(bid);
       const value = roundCents(Number(amount));
       if (!Number.isFinite(value) || value < 0) throw new ApiError('Enter the order value to approve.', { field: 'amount' });
-      if (value >= MIN_ORDER_VALUE_USD) throw new ApiError(`Orders of ${formatUsd(MIN_ORDER_VALUE_USD)} or more do not need approval.`);
+      // Amounts are in USD, shown with what they are in the bid's currency.
+      const money = (usd) => usdInCurrency(specsFromBid(bid), usd);
+      if (value >= MIN_ORDER_VALUE_USD) throw new ApiError(`Orders of ${money(MIN_ORDER_VALUE_USD)} or more do not need approval.`);
       if (!ORDER_APPROVERS.includes(approver)) throw new ApiError('Choose who should approve.', { field: 'approver' });
       requireText(reason, 'Give a reason for raising an order below the minimum.', 'reason');
       bid.orderApproval = {
@@ -895,7 +1053,7 @@ export const biddingApi = {
         decidedAt: null,
         decisionNote: '',
       };
-      log(bid, who, 'order', `Approval requested from ${approver} to raise an order of ${formatUsd(value)} (below the ${formatUsd(MIN_ORDER_VALUE_USD)} minimum)`);
+      log(bid, who, 'order', `Approval requested from ${approver} to raise an order of ${money(value)} (below the ${money(MIN_ORDER_VALUE_USD)} minimum)`);
       return view(state, bid);
     }),
 
@@ -903,6 +1061,7 @@ export const biddingApi = {
     mutate((state) => {
       if (!canApproveOrders(userByName(who))) throw new ApiError('Only a Manager / TL can approve or reject the request.', { status: 403 });
       const bid = findBid(state, id);
+      requireOpen(bid);
       const approval = bid.orderApproval;
       if (!approval || approval.status !== 'pending') throw new ApiError('There is no approval request waiting for a decision.', { status: 409 });
       approval.status = approve ? 'approved' : 'rejected';
@@ -913,7 +1072,7 @@ export const biddingApi = {
         bid,
         who,
         'order',
-        `${approval.approver} ${approve ? 'approved' : 'rejected'} raising an order of ${formatUsd(approval.amount)}${approval.decisionNote ? ` (${approval.decisionNote})` : ''}`,
+        `${approval.approver} ${approve ? 'approved' : 'rejected'} raising an order of ${usdInCurrency(specsFromBid(bid), approval.amount)}${approval.decisionNote ? ` (${approval.decisionNote})` : ''}`,
       );
       return view(state, bid);
     }),
@@ -923,27 +1082,29 @@ export const biddingApi = {
       requireSales(who);
       const bid = findBid(state, id);
       if (bid.orderApproval) {
-        log(bid, who, 'order', `Approval request for ${formatUsd(bid.orderApproval.amount)} withdrawn`);
+        log(bid, who, 'order', `Approval request for ${usdInCurrency(specsFromBid(bid), bid.orderApproval.amount)} withdrawn`);
         bid.orderApproval = null;
       }
       return view(state, bid);
     }),
 
   // Hands the bid over to the PM team: generates the order's DXD project ID automatically and marks the bid Ordered.
-  // Only an assigned bid can be ordered. The order takes the methodology, currency, final N and CPI of each market
-  // and the documents from `form` (see raiseOrder.js). Below the minimum order value it needs an approved request
+  // Only an assigned bid can be ordered. The order takes the methodology, final N and CPI of each market and the
+  // documents from `form` (see raiseOrder.js), and the currency and exchange rate from the saved specs. Below the minimum order value it needs an approved request
   // first, which the order then keeps. Orders start unassigned; the PM team picks them up from the queue.
   raiseOrder: (id, form = {}, who) =>
     mutate(
       (state) => {
         requireSales(who);
         const bid = findBid(state, id);
+        requireOpen(bid);
         requireAssigned(bid);
         const specs = specsFromBid(bid);
         if (!specs.columns.length || Object.keys(validateSpecs(specs, { complete: true })).length) {
           throw new ApiError('Complete LOI, IR, markets, and N and CPI for each market on the Specs tab first.', { status: 422 });
         }
-        const input = { ...blankOrderForm(), ...form };
+        // The order is in the currency chosen on the Specs tab, at its exchange rate.
+        const input = orderForm(specs, { ...blankOrderForm(), ...form });
         const errors = validateOrderForm(specs, input);
         ['orderType', 'methodology', 'currency', 'currencyOther', 'fxRate'].forEach((field) => {
           if (errors[field]) throw new ApiError(errors[field], { field });
@@ -953,12 +1114,13 @@ export const biddingApi = {
         const pricing = orderPricing(specs, input);
         const approval = bid.orderApproval || null;
         const check = approvalState(approval, pricing.valueUsd);
-        const min = formatUsd(MIN_ORDER_VALUE_USD);
+        const money = (usd) => usdInCurrency(input, usd);
+        const min = money(MIN_ORDER_VALUE_USD);
         const blocked = {
-          none: `Orders below ${min} need approval. Request approval for ${formatUsd(pricing.valueUsd)} first.`,
+          none: `Orders below ${min} need approval. Request approval for ${money(pricing.valueUsd)} first.`,
           pending: `The approval request is still waiting for ${approval?.approver}.`,
           rejected: `${approval?.approver} rejected the approval request. Request approval again or change the final N or CPIs.`,
-          outdated: `The approval covers orders of ${formatUsd(approval?.amount)} or more; this order is ${formatUsd(pricing.valueUsd)}. Request approval again.`,
+          outdated: `The approval covers orders of ${money(approval?.amount)} or more; this order is ${money(pricing.valueUsd)}. Request approval again.`,
         }[check];
         if (blocked) throw new ApiError(blocked, { status: 422, field: 'approval' });
 
@@ -1070,6 +1232,9 @@ export const biddingApi = {
       const order = findOrder(state, orderId);
       requireText(surveyId, 'The survey is missing.');
       if (order.project) throw new ApiError(`Project ${order.project.projectId} was already created from this order.`, { status: 409 });
+      if (isClosedBid(state.bids.find((b) => b.id === order.bidId))) {
+        throw new ApiError(`Bid ${order.bidCode} is ${BID_STATUS.CLOSED}, so no project can be created from order ${order.projectId}.`, { status: 409 });
+      }
       startTracking(order);
       const now = new Date().toISOString();
       order.project = { surveyId, projectId, projectName, createdAt: now, createdBy: who };

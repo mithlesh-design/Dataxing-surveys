@@ -11,7 +11,10 @@ import OrderQueue from '../components/OrderQueue';
 import RaiseOrderForm from '../components/RaiseOrderForm';
 import { PM_INBOX, devicesLabel, segmentLabel } from '../constants';
 import { ORDERS_PATH } from '../../orders/paths';
-import { formatUsd, signedMoney } from '../format';
+import { formatMoney, signedMoney } from '../format';
+import { BASE_CURRENCY } from '../constants';
+import { currencyCode, isForeign, rateLabel } from '../currency';
+import { specsInCurrency } from '../raiseOrder';
 import { isComplete, quotedServices, scopeRows, specsTotal } from '../specs';
 
 const show = (v, suffix = '') => (Number.isFinite(v) ? `${v.toLocaleString('en-US')}${suffix}` : '—');
@@ -52,10 +55,15 @@ export default function BidProjectTab() {
     if (order.bidId === bid.id) reload();
   };
 
-  const scope = scopeRows(savedSpecs);
+  // The scope in the bid's currency, as on the Specs tab and in the quote (saved specs always have a rate).
+  const priced = specsInCurrency(savedSpecs);
+  const currency = priced ? currencyCode(savedSpecs) : BASE_CURRENCY;
+  const pricedSpecs = priced || savedSpecs;
+  const money = (v) => formatMoney(v, currency);
+  const scope = scopeRows(pricedSpecs);
   const complete = isComplete(savedSpecs);
-  const services = quotedServices(savedSpecs);
-  const total = specsTotal(savedSpecs);
+  const services = quotedServices(pricedSpecs);
+  const total = specsTotal(pricedSpecs);
 
   const raised = (saved, order) => {
     setBid(saved);
@@ -89,7 +97,7 @@ export default function BidProjectTab() {
     blockedReason = 'Complete the specs first';
     blockedNote = (
       <div className="alert alert-warning py-2 small">
-        Every target group needs LOI, IR, at least one market, and N and CPI for each market (adding up to the overall N, if there is one).
+        Every target group needs LOI, IR, at least one market, and N and CPI for each market (or a ticked Overall N to split over them).
         Complete them on the{' '}
         <Link to={`${basePath}/specs`}>Specs tab</Link> before raising an order.
       </div>
@@ -127,10 +135,10 @@ export default function BidProjectTab() {
                         IR
                       </th>
                       <th scope="col" className="text-right">
-                        CPI
+                        CPI ({currency})
                       </th>
                       <th scope="col" className="text-right">
-                        Total
+                        Total ({currency})
                       </th>
                     </tr>
                   </thead>
@@ -150,8 +158,8 @@ export default function BidProjectTab() {
                             <td className="text-right">{show(m.n)}</td>
                             <td className="text-right">{show(g.loi, ' min')}</td>
                             <td className="text-right">{show(g.ir, '%')}</td>
-                            <td className="text-right">{Number.isFinite(m.cpi) ? formatUsd(m.cpi) : '—'}</td>
-                            <td className="text-right">{formatUsd(m.total)}</td>
+                            <td className="text-right">{Number.isFinite(m.cpi) ? money(m.cpi) : '—'}</td>
+                            <td className="text-right">{money(m.total)}</td>
                           </tr>
                         ))
                       ) : (
@@ -165,13 +173,13 @@ export default function BidProjectTab() {
                       {g.adjustments.map((a, i) => (
                         <tr key={`adj-${i}`} className="dx-bid-scope-extra">
                           <td colSpan={6}>{a.label}</td>
-                          <td className="text-right">{signedMoney(a.amount)}</td>
+                          <td className="text-right">{signedMoney(a.amount, currency)}</td>
                         </tr>
                       ))}
                       {g.adjustments.length ? (
                         <tr className="dx-bid-scope-extra font-weight-bold">
                           <td colSpan={6}>{g.label || 'Target group'} total</td>
-                          <td className="text-right">{formatUsd(g.total)}</td>
+                          <td className="text-right">{money(g.total)}</td>
                         </tr>
                       ) : null}
                       {g.notes.map((n, i) => (
@@ -194,15 +202,18 @@ export default function BidProjectTab() {
                             {sv.name}
                             {sv.timeline ? <span className="text-muted"> &middot; {sv.timeline}</span> : null}
                           </td>
-                          <td className="text-right">{formatUsd(sv.cost)}</td>
+                          <td className="text-right">{money(sv.cost)}</td>
                         </tr>
                       ))}
                     </tbody>
                   ) : null}
                   <tfoot>
                     <tr className="dx-total-row">
-                      <td colSpan={6}>Total bid value ({segmentLabel(bid.segments)})</td>
-                      <td className="text-right">{formatUsd(total)}</td>
+                      <td colSpan={6}>
+                        Total bid value ({segmentLabel(bid.segments)})
+                        {priced && isForeign(savedSpecs) ? <div className="dx-bid-subnote font-weight-normal">In {currency} at {rateLabel(savedSpecs)}</div> : null}
+                      </td>
+                      <td className="text-right">{money(total)}</td>
                     </tr>
                   </tfoot>
                 </table>
@@ -215,6 +226,7 @@ export default function BidProjectTab() {
           <RaiseOrderForm
             bid={bid}
             specs={savedSpecs}
+            specsPath={`${basePath}/specs`}
             blocked={Boolean(blockedReason)}
             blockedNote={blockedNote}
             blockedReason={blockedReason}

@@ -28,6 +28,12 @@ function Message({ message, isNew, onForward }) {
               {message.from.name && message.from.name !== message.from.email && (
                 <span className="text-muted"> &lt;{message.from.email}&gt;</span>
               )}
+              {message.closing ? <span className="dx-ack-badge dx-close-mail-badge ml-2">Closing email</span> : null}
+              {message.ack ? (
+                <span className="dx-ack-badge dx-ack-mail-badge ml-2" title={`Committed: update by ${formatDateTime(message.ack.dueAt)}`}>
+                  Acknowledgement &middot; update within {message.ack.label}
+                </span>
+              ) : null}
             </span>
             <span className="d-inline-flex align-items-center dx-bid-mail-when">
               <time className="text-muted small" dateTime={message.at}>

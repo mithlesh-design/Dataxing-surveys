@@ -5,6 +5,7 @@ import { biddingApi } from '../api/biddingApi';
 import EmailThread from '../components/EmailThread';
 import ReplyComposer from '../components/ReplyComposer';
 import { BidActivityCard, BidInfoCard } from '../components/BidSideCards';
+import { AckHistoryCard } from '../components/Acknowledge';
 import useNow from '../hooks/useNow';
 import { buildReply, isReplyDirty, isUnreadReply } from '../reply';
 
@@ -52,7 +53,8 @@ export default function BidEmailTab() {
         />
       </div>
       <div className="col-lg-4">
-        <BidInfoCard bid={bid} savedSpecs={savedSpecs} onChanged={setBid} specsPath={`${basePath}/specs`} now={now} />
+        <BidInfoCard bid={bid} savedSpecs={savedSpecs} specsDraft={specsDirty ? specsDraft : null} onChanged={setBid} specsPath={`${basePath}/specs`} now={now} />
+        <AckHistoryCard bid={bid} onSent={setBid} now={now} />
         <BidActivityCard bid={bid} />
       </div>
     </div>
