@@ -4,10 +4,11 @@ import { Field } from '../../components/ui/FormBits';
 import { ButtonSpinner } from '../../components/ui/States';
 import { useApp } from '../../context/AppContext';
 import { biddingApi } from '../api/biddingApi';
-import { BID_STATUS, BIDS_INBOX, BIDS_INBOX_NAME, isClosedBid } from '../constants';
+import { ASSIGN_FIRST, BID_STATUS, BIDS_INBOX, BIDS_INBOX_NAME, isClosedBid } from '../constants';
 import { emailListError, outgoingCc, parseEmailList } from '../format';
-import { buildEmailContent, buildQuoteSubject, htmlToText, noQuoteMessage, placeQuote, quoteHtml, subjectCore } from '../quoteEmail';
-import { COMPOSE_MODES, buildReply, canReplyAll, isReplyDirty } from '../reply';
+import { buildEmailContent, buildQuoteSubject, htmlToText, noQuoteMessage, placeQuote, subjectCore } from '../quoteEmail';
+import { COMPOSE_MODES, bidQuoteHtml, buildReply, canReplyAll, isReplyDirty } from '../reply';
+import { submissionIssues } from '../submission';
 import EmailFrame from './EmailFrame';
 import RichTextEditor from './RichTextEditor';
 import SalesCcField from './SalesCcField';
@@ -47,11 +48,34 @@ function EmailPreview({ reply, subject }) {
   );
 }
 
+// Mandatory fields (point 9): what still stops "Send & Mark Bid Submitted".
+function SubmissionChecklist({ issues }) {
+  if (!issues.length) {
+    return (
+      <div className="dx-submit-check dx-submit-check-ok small" role="status">
+        <Icon name="check" size={14} className="mr-1" />
+        Ready to submit: study type, complete specs and the quote are in place.
+      </div>
+    );
+  }
+  return (
+    <div className="dx-submit-check small" role="status">
+      <strong>Before the bid can be submitted:</strong>
+      <ul className="mb-0 pl-3">
+        {issues.map((i) => (
+          <li key={i}>{i}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /**
- * Inline Reply / Reply All / Forward composer under the email thread.
+ * Inline Reply / Reply All / Forward composer under the email thread. A reply keeps the email trail below the
+ * signature (point 1): it answers the existing thread, so changes to the bid stay on this bid.
  * The draft lives in the workspace (`reply` / `setReply`) so it survives switching to Specs and back.
  */
-export default function ReplyComposer({ bid, reply, setReply, specs, specsDirty, onSent }) {
+export default function ReplyComposer({ bid, reply, setReply, specs, savedSpecs, specsDirty, onSent }) {
   const { toast, confirm, currentUser } = useApp();
   const [sending, setSending] = useState('');
   const [showErrors, setShowErrors] = useState(false);
@@ -81,6 +105,14 @@ export default function ReplyComposer({ bid, reply, setReply, specs, specsDirty,
     setPreview(false);
     setReply(buildReply(mode, bid, sender, specs));
   };
+
+  if (!bid.assignedTo) {
+    return (
+      <div className="dx-bid-reply-actions">
+        <small className="text-muted">{ASSIGN_FIRST} Replies and quotes open once it is assigned.</small>
+      </div>
+    );
+  }
 
   if (!reply) {
     return (
@@ -113,7 +145,7 @@ export default function ReplyComposer({ bid, reply, setReply, specs, specsDirty,
 
   // Inserts the HTML quote at the cursor; a second click replaces the quote already in the message.
   const addQuote = () => {
-    const quote = quoteHtml(specs);
+    const quote = bidQuoteHtml(specs, bid);
     if (!quote) {
       toast('warning', noQuoteMessage(specs, ' on the Specs tab'));
       return;
@@ -166,6 +198,7 @@ export default function ReplyComposer({ bid, reply, setReply, specs, specsDirty,
   const ordered = bid.status === BID_STATUS.ORDERED;
   // A bid marked Bid Lost / Rejected / Passed is not quoted or submitted any more; it can still be answered.
   const closed = isClosedBid(bid);
+  const issues = closed || ordered ? [] : submissionIssues({ bid, savedSpecs, specsDirty, bodyHtml: reply.body });
 
   return (
     <section ref={sectionRef} className="dx-bid-composer" aria-label="Compose email">
@@ -254,6 +287,7 @@ export default function ReplyComposer({ bid, reply, setReply, specs, specsDirty,
         )}
       </Field>
 
+      {closed || ordered || forwarding ? null : <SubmissionChecklist issues={issues} />}
       <div className="d-flex justify-content-between align-items-center flex-wrap dx-bid-composer-actions">
         <button type="button" className="btn btn-light" onClick={discard} disabled={!!sending}>
           Discard
@@ -268,8 +302,8 @@ export default function ReplyComposer({ bid, reply, setReply, specs, specsDirty,
               type="button"
               className="btn btn-primary rounded-pill px-3"
               onClick={() => send(true)}
-              disabled={!!sending || ordered}
-              title={ordered ? 'This bid is already Ordered.' : undefined}
+              disabled={!!sending || ordered || issues.length > 0}
+              title={ordered ? 'This bid is already Ordered.' : issues.length ? 'Complete the checklist above first.' : undefined}
             >
               {sending === 'submit' ? <ButtonSpinner /> : null}
               Send &amp; Mark Bid Submitted

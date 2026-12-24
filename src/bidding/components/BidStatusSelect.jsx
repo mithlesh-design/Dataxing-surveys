@@ -2,12 +2,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { biddingApi } from '../api/biddingApi';
-import { BID_STATUS, BID_STATUSES, isClosedBid, needsReason } from '../constants';
+import { ASSIGN_FIRST, BID_STATUS, BID_STATUSES, isClosedBid, needsReason } from '../constants';
 import { bidPath } from '../paths';
 import { useApp } from '../../context/AppContext';
 import { SALES_READ_ONLY, canEditBids } from '../../data/users';
 import { ButtonSpinner } from '../../components/ui/States';
 import CloseBidModal, { ReasonChoices, reasonOf, reasonState } from './CloseBid';
+import ReopenBidModal from './ReopenBid';
 
 const POPOVER_WIDTH = 270;
 
@@ -95,8 +96,9 @@ function ReasonPopover({ anchor, status, initialReason, saving, onSave, onCancel
 /**
  * Inline bid status dropdown (Bids Q rows and the workspace header).
  * Bid Lost / Rejected / Passed opens CloseBidModal (reason, and the email to the client); its reason can be changed
- * afterwards from the reason under the dropdown. Another status reopens a closed bid, after a confirmation.
- * Ordered is only reachable through Raise Order on the Project tab.
+ * afterwards from the reason under the dropdown. Another status reopens a closed bid (ReopenBidModal: the reason is
+ * kept). Ordered is only reachable through Raise Order on the Project tab. An unassigned bid's status cannot change:
+ * assignment comes first.
  */
 export default function BidStatusSelect({ bid, onChanged, label, className = '', reasonStyle = 'text' }) {
   const navigate = useNavigate();
@@ -104,8 +106,10 @@ export default function BidStatusSelect({ bid, onChanged, label, className = '',
   const [saving, setSaving] = useState(false);
   const [pending, setPending] = useState(null);
   const [closing, setClosing] = useState(false);
+  const [reopening, setReopening] = useState(null);
   const selectRef = useRef(null);
   const readOnly = !canEditBids(currentUser);
+  const unassigned = !bid.assignedTo;
 
   const save = async (status, reason = '') => {
     setSaving(true);
@@ -134,16 +138,8 @@ export default function BidStatusSelect({ bid, onChanged, label, className = '',
         toast('warning', `${bid.code} has no order. Reopen it as ${BID_STATUS.IN_PROGRESS} first, then raise its order on the Project tab.`);
         return;
       }
-      const ok = await confirm({
-        title: `Reopen ${bid.code}?`,
-        message: (
-          <>
-            The bid goes back to <strong>{next}</strong>. Its Specs and Project steps open again, and orders and projects can be created from it.
-          </>
-        ),
-        confirmText: 'Reopen',
-      });
-      if (!ok) return;
+      setReopening(next);
+      return;
     }
     if (next === BID_STATUS.ORDERED && !bid.orderCount) {
       const ok = await confirm({
@@ -175,14 +171,14 @@ export default function BidStatusSelect({ bid, onChanged, label, className = '',
   ) : null;
 
   return (
-    <div className={`dx-status-cell ${className}`} title={readOnly ? SALES_READ_ONLY : undefined}>
+    <div className={`dx-status-cell ${className}`} title={readOnly ? SALES_READ_ONLY : unassigned ? ASSIGN_FIRST : undefined}>
       {label ? <span className="dx-status-label">{label}</span> : null}
       <select
         ref={selectRef}
         className="form-control form-control-sm dx-status-select"
         value={closing ? BID_STATUS.CLOSED : pending || bid.status}
         onChange={change}
-        disabled={saving || readOnly}
+        disabled={saving || readOnly || unassigned}
         aria-label={`Status of ${bid.code}`}
       >
         {BID_STATUSES.map((s) => (
@@ -200,6 +196,17 @@ export default function BidStatusSelect({ bid, onChanged, label, className = '',
           saving={saving}
           onSave={(r) => save(pending, r)}
           onCancel={() => setPending(null)}
+        />
+      ) : null}
+      {reopening ? (
+        <ReopenBidModal
+          bid={bid}
+          status={reopening}
+          onClose={() => setReopening(null)}
+          onSaved={(saved) => {
+            setReopening(null);
+            onChanged(saved);
+          }}
         />
       ) : null}
       {closing ? (

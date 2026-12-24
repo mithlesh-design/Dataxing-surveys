@@ -18,7 +18,7 @@ import OrderFilters from '../components/OrderFilters';
 import OrderStats from '../components/OrderStats';
 import OrderDetailsModal from '../components/OrderDetailsModal';
 import OrderNotesModal from '../components/OrderNotesModal';
-import { AssignTime, OrderStatusBadge, PmAssignSelect, ProjectAction, Targeting } from '../components/OrderBits';
+import { AssignTime, OrderFlags, OrderStatusBadge, PmAssignSelect, ProjectAction, Targeting } from '../components/OrderBits';
 import useOrderList from '../hooks/useOrderList';
 import { ORDERS_PATH, orderPath } from '../paths';
 
@@ -39,10 +39,17 @@ const EXPORT_COLUMNS = [
   { label: 'LOI', value: (o) => targetingText(o.targeting, 'loi') },
   { label: 'IR', value: (o) => targetingText(o.targeting, 'ir') },
   { label: 'Device Compatibility', value: (o) => o.targeting.device },
+  { label: 'Special Requirements (SR)', value: (o) => o.specialLabel },
+  { label: 'Expected GM (%)', value: (o) => (Number.isFinite(o.gm) ? o.gm : '') },
   { label: 'Methodology', value: (o) => o.typeLabel },
   { label: 'Currency', value: (o) => o.currency },
   { label: 'Order Value', value: (o) => money(o.total) },
   { label: 'Order Value (USD)', value: (o) => money(o.totalUsd) },
+  { label: 'Original Order Value', value: (o) => money(o.originalTotal) },
+  { label: 'Closing Value', value: (o) => (o.closureCheck ? money(o.closureCheck.value) : '') },
+  { label: 'Closing Difference', value: (o) => (o.closureCheck ? money(o.closureCheck.diff) : '') },
+  { label: 'Spec Changes', value: (o) => o.changes.length },
+  { label: 'N Revision Pending', value: (o) => (o.pendingRevision ? 'Yes' : '') },
   { label: 'Assigned To', value: (o) => o.pmName || 'Unassigned' },
   { label: 'Status', value: (o) => o.status },
   { label: 'First Assigned', value: (o) => formatDateTime(o.firstAssignedAt) },
@@ -216,6 +223,7 @@ export default function OrderListPage() {
                 </td>
                 <td className="text-center dx-ord-status-cell">
                   <OrderStatusBadge status={o.status} />
+                  <OrderFlags order={o} />
                   <div className="mt-1">
                     <ProjectAction order={o} />
                   </div>

@@ -6,10 +6,11 @@ import { ButtonTabs } from '../../components/ui/Tabs';
 import { ButtonSpinner } from '../../components/ui/States';
 import SurveyTableCard from '../../components/surveys/SurveyTableCard';
 import { useApp } from '../../context/AppContext';
-import { canEditBids } from '../../data/users';
+import { canEditBids, isManager } from '../../data/users';
 import { formatDateTime } from '../../utils/format';
 import { biddingApi, subscribeToReplies } from '../api/biddingApi';
 import BidFilters from '../components/BidFilters';
+import BiddingNav from '../components/BiddingNav';
 import AssigneeSelect from '../components/AssigneeSelect';
 import BidStatusSelect from '../components/BidStatusSelect';
 import { NewBidDot, NewReplies, SegmentTags, Turnaround } from '../components/BidBits';
@@ -41,6 +42,9 @@ const EXPORT_COLUMNS = [
   { label: 'Bid Value', value: (b) => (Number.isFinite(b.total) ? b.total.toFixed(2) : '') },
   { label: 'Bid Value (USD)', value: (b) => b.totalUsd.toFixed(2) },
   { label: 'Project IDs', value: (b) => b.projectIds.join(' ') },
+  { label: 'Study Type', value: (b) => b.studyTypeLabel },
+  { label: 'Follow-ups Sent', value: (b) => b.followUps },
+  { label: 'Possible Duplicate Of', value: (b) => b.duplicates.map((d) => d.code).join(' ') },
 ];
 
 // Bids Q: every bid email received at the sales inbox, with inline assignment and status.
@@ -49,6 +53,7 @@ export default function BidListPage() {
   const { toast, currentUser } = useApp();
   const list = useBidList({ exportColumns: EXPORT_COLUMNS });
   const [syncing, setSyncing] = useState(false);
+  const [allocating, setAllocating] = useState(false);
   const now = useNow();
   const canEdit = canEditBids(currentUser);
   const { reload } = list;
@@ -59,17 +64,48 @@ export default function BidListPage() {
   const syncEmails = async () => {
     setSyncing(true);
     try {
-      const { bids, replies } = await biddingApi.syncInbox(currentUser.name);
+      const { bids, replies, threaded = [], duplicates = [] } = await biddingApi.syncInbox(currentUser.name);
       if (bids.length) {
         toast('success', `${bids.length} new bid email${bids.length === 1 ? '' : 's'} synced from ${BIDS_INBOX}: ${bids.map((b) => b.code).join(', ')}.`);
-        reload();
       }
+      // Emails on an existing thread went to that bid instead of becoming new bids.
+      if (threaded.length) {
+        toast(
+          'info',
+          `${threaded.length} email${threaded.length === 1 ? '' : 's'} added to an existing thread (not new bids): ${threaded
+            .map((t) => `${t.code}${t.revision ? ' (revised specs)' : ''}${t.closed ? ' (bid was closed)' : ''}`)
+            .join(', ')}.`,
+          { timeout: 8000 },
+        );
+      }
+      if (duplicates.length) {
+        toast('warning', `Possible duplicate: ${duplicates.map((d) => `${d.code} looks like ${d.of.join(', ')}`).join('; ')}. Open it to merge or keep it.`, { timeout: 9000 });
+      }
+      if (bids.length || threaded.length) reload();
       if (replies.length) toast('success', `New client repl${replies.length === 1 ? 'y' : 'ies'} on ${replies.map((r) => r.code).join(', ')}.`);
-      if (!bids.length && !replies.length) toast('info', `No new emails in ${BIDS_INBOX}.`);
+      if (!bids.length && !replies.length && !threaded.length) toast('info', `No new emails in ${BIDS_INBOX}.`);
     } catch (err) {
       toast('error', `Sync failed: ${err.message}`);
     } finally {
       setSyncing(false);
+    }
+  };
+
+  // Automated workload allocation (Managers / TLs): unassigned bids go to whoever has the fewest bids in progress.
+  const autoAssign = async () => {
+    setAllocating(true);
+    try {
+      const { assignments } = await biddingApi.autoAssign(currentUser.name);
+      if (!assignments.length) toast('info', 'Every open bid is already assigned.');
+      else {
+        const per = assignments.reduce((m, a) => ({ ...m, [a.owner]: (m[a.owner] || 0) + 1 }), {});
+        toast('success', `${assignments.length} bid${assignments.length === 1 ? '' : 's'} allocated: ${Object.entries(per).map(([n, c]) => `${n} ${c}`).join(', ')}.`);
+        reload();
+      }
+    } catch (err) {
+      toast('error', `Allocation failed: ${err.message}`);
+    } finally {
+      setAllocating(false);
     }
   };
 
@@ -94,6 +130,18 @@ export default function BidListPage() {
         action={
           canEdit ? (
             <div className="d-flex align-items-center flex-wrap dx-bid-title-actions">
+              {isManager(currentUser) ? (
+                <button
+                  type="button"
+                  className="btn btn-outline-light dx-create-btn"
+                  onClick={autoAssign}
+                  disabled={allocating}
+                  title="Assign every unassigned bid to the team member with the fewest bids in progress"
+                >
+                  {allocating ? <ButtonSpinner /> : <Icon name="people" size={18} />}
+                  Auto-assign
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="btn btn-outline-light dx-create-btn"
@@ -112,6 +160,8 @@ export default function BidListPage() {
           ) : null
         }
       />
+
+      <BiddingNav />
 
       <BidFilters
         values={list.draft}
@@ -152,6 +202,20 @@ export default function BidListPage() {
                   <NewReplies count={b.unreadReplies} />
                   {b.projectIds.length ? <div className="dx-bid-subnote font-weight-bold">{b.projectIds.join(', ')}</div> : null}
                   {b.messages > 1 ? <div className="dx-bid-subnote">{b.messages} messages</div> : null}
+                  {b.duplicates.length ? (
+                    <div className="dx-bid-subnote">
+                      <span className="badge badge-warning" title={`Possible duplicate of ${b.duplicates.map((d) => d.code).join(', ')}`}>
+                        Possible duplicate
+                      </span>
+                    </div>
+                  ) : null}
+                  {b.revisedByClient && b.status !== 'Ordered' ? (
+                    <div className="dx-bid-subnote">
+                      <span className="badge badge-info" title="A client email may have changed the requirements">
+                        Specs revised by client
+                      </span>
+                    </div>
+                  ) : null}
                 </td>
                 <td className="dx-bid-client-cell">
                   <div className="dx-bid-client">
@@ -161,6 +225,7 @@ export default function BidListPage() {
                   <div className="dx-bid-subject" title={b.subject}>
                     {b.subject}
                   </div>
+                  {b.studyTypeLabel ? <div className="dx-bid-subnote">{b.studyTypeLabel}</div> : null}
                   {b.total > 0 ? <div className="dx-bid-subnote">Bid value {formatMoney(b.total, b.currency)}</div> : null}
                 </td>
                 <td>

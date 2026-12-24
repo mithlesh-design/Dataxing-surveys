@@ -28,6 +28,8 @@ export const blankOrderForm = () => ({
   n: {},
   cpi: {},
   notes: '',
+  // Expected gross margin (%), optional: it goes to the PM team in the New Order mail.
+  gm: '',
 });
 
 // The order form with the currency and exchange rate chosen on the Specs tab: the order is in the bid's currency.
@@ -135,7 +137,7 @@ export const orderPricing = (specs, form) => {
 };
 
 /**
- * Field errors of the Raise Order form: orderType, methodology, currency, currencyOther, fxRate, and 'n:<key>' /
+ * Field errors of the Raise Order form: orderType, methodology, currency, currencyOther, fxRate, gm, and 'n:<key>' /
  * 'cpi:<key>' for each market. The minimum order value is checked separately (see approvalState), because it can
  * be approved.
  */
@@ -145,6 +147,10 @@ export const validateOrderForm = (specs, form) => {
   else if (form.orderType === ORDER_TYPE_OTHERS && !str(form.methodology).trim()) errors.methodology = 'Enter the methodology.';
 
   Object.assign(errors, currencyErrors(form));
+  if (str(form.gm).trim() !== '') {
+    const gm = num(form.gm);
+    if (!Number.isFinite(gm) || gm < 0 || gm > 100) errors.gm = 'A percentage, 0–100';
+  }
 
   orderLines(specs, form).forEach((l) => {
     const n = num(l.n);

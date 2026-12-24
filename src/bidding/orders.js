@@ -2,28 +2,42 @@
 // targeting summary, the order's timeline and its time to assign (order generated → first PM assignment),
 // which measures the PM team's responsiveness.
 import { countryName } from '../data/constants';
-import { ORDER_ASSIGN_TARGET_MINUTES, ORDER_TYPE_OTHERS, ORDER_TYPES, devicesLabel } from './constants';
+import { ORDER_ASSIGN_TARGET_MINUTES, ORDER_TYPE_OTHERS, ORDER_TYPES, devicesLabel, specialLabel } from './constants';
 import { formatDuration, formatMoney } from './format';
 import { audiencesDiffer } from './specs';
+import { closureCheck, pendingRevision } from './orderChanges';
 
-// Workflow: Unassigned → Assigned (a PM has it) → Project Created (the PM created the survey project from it).
-export const ORDER_STATUS = { UNASSIGNED: 'Unassigned', ASSIGNED: 'Assigned', PROJECT: 'Project Created' };
+// Workflow: Unassigned → Assigned (a PM has it) → Project Created (the PM created the survey project from it) →
+// Project Closed (the PM closed it at its final value).
+export const ORDER_STATUS = { UNASSIGNED: 'Unassigned', ASSIGNED: 'Assigned', PROJECT: 'Project Created', CLOSED: 'Project Closed' };
 
 export const ORDER_STATUS_BADGE = {
   [ORDER_STATUS.UNASSIGNED]: 'badge-warning',
   [ORDER_STATUS.ASSIGNED]: 'badge-success',
   [ORDER_STATUS.PROJECT]: 'badge-primary',
+  [ORDER_STATUS.CLOSED]: 'badge-secondary',
 };
 
-// Quick filter pills above the Orders table.
+// Whether an order has post-order work waiting: a PM request for Sales input, or an N revision to approve.
+export const hasOpenChanges = (order) =>
+  Boolean(pendingRevision(order)) || (order.changes || []).some((c) => c.salesRequest?.status === 'open');
+
+// Whether the project's closing value differs from the approved order value.
+export const hasValueMismatch = (order) => Boolean(closureCheck(order)?.mismatch);
+
+// Quick filter pills above the Orders table. `test` is for pills that are not a status.
 export const ORDER_STAGES = [
   { value: '', label: 'All Orders', status: null },
   { value: 'unassigned', label: 'Unassigned', status: ORDER_STATUS.UNASSIGNED },
   { value: 'assigned', label: 'Assigned', status: ORDER_STATUS.ASSIGNED },
   { value: 'project', label: 'Project Created', status: ORDER_STATUS.PROJECT },
+  { value: 'closed', label: 'Project Closed', status: ORDER_STATUS.CLOSED },
+  { value: 'changes', label: 'Change Requests', test: hasOpenChanges },
+  { value: 'mismatch', label: 'Value Mismatch', test: hasValueMismatch },
 ];
 
 export const orderStatus = (order) => {
+  if (order.closure) return ORDER_STATUS.CLOSED;
   if (order.project) return ORDER_STATUS.PROJECT;
   return order.pmName ? ORDER_STATUS.ASSIGNED : ORDER_STATUS.UNASSIGNED;
 };
@@ -82,6 +96,7 @@ export const orderTargeting = (order) => {
     ir: shared('ir'),
     perAudience: audiencesDiffer(scope, 'loi') || audiencesDiffer(scope, 'ir'),
     device: devicesLabel(order.devices),
+    special: specialLabel(order.special, order.specialOther),
   };
 };
 
@@ -115,6 +130,7 @@ export const lastDayOrders = (orders, now = Date.now()) => {
 
 export const inOrderStage = (order, stage) => {
   const def = ORDER_STAGES.find((s) => s.value === stage);
+  if (def?.test) return def.test(order);
   return !def || !def.status || orderStatus(order) === def.status;
 };
 

@@ -5,8 +5,9 @@ import { HEADER_COUNTRIES } from '../../data/constants';
 import { useApp } from '../../context/AppContext';
 import { USERS, followsBid } from '../../data/users';
 import { activityApi } from '../../api/activityApi';
-import { biddingApi, subscribeToReplies } from '../../bidding/api/biddingApi';
+import { biddingApi, subscribeToData, subscribeToNotifications, subscribeToReplies } from '../../bidding/api/biddingApi';
 import { bidPath } from '../../bidding/paths';
+import { orderPath } from '../../orders/paths';
 import { formatLogWhen } from '../../utils/format';
 import { summarizeLog } from '../../utils/changeLog';
 
@@ -82,7 +83,28 @@ export function NotificationsMenu({ withLabel = false }) {
     loadReplies();
     return subscribeToReplies(loadReplies);
   }, [loadReplies]);
-  const unread = state.unread + replies.length;
+
+  // Bidding and order notifications for this user: spec changes, N revisions to approve, closures, notes...
+  const [alerts, setAlerts] = useState([]);
+  const loadAlerts = useCallback(
+    () =>
+      biddingApi
+        .notifications(currentUser.name)
+        .then(setAlerts)
+        .catch(() => {}),
+    [currentUser.name],
+  );
+  useEffect(() => {
+    loadAlerts();
+    const offNotes = subscribeToNotifications(loadAlerts);
+    const offData = subscribeToData(loadAlerts);
+    return () => {
+      offNotes();
+      offData();
+    };
+  }, [loadAlerts]);
+  const readAlert = (ids) => biddingApi.markNotificationsRead(ids, currentUser.name).then(loadAlerts).catch(() => {});
+  const unread = state.unread + replies.length + alerts.length;
 
   const refreshCount = () =>
     activityApi
@@ -140,6 +162,39 @@ export function NotificationsMenu({ withLabel = false }) {
                   <div className="text-truncate">{r.snippet}</div>
                 </Link>
               ))}
+              <div className="dx-menu-divider" />
+            </>
+          ) : null}
+          {alerts.length ? (
+            <>
+              <div className="dx-menu-header d-flex align-items-center justify-content-between">
+                <span>Bidding &amp; orders ({alerts.length})</span>
+                <button type="button" className="btn btn-link btn-sm p-0" onClick={() => readAlert('all')}>
+                  Mark all read
+                </button>
+              </div>
+              {alerts.slice(0, 8).map((n) => (
+                <Link
+                  key={n.id}
+                  to={n.tab === 'order' && n.projectId ? orderPath(n.projectId) : n.bidId ? bidPath(n.bidId, n.tab === 'order' ? 'project' : n.tab || 'email') : '#'}
+                  className="dx-menu-item dx-notification"
+                  onClick={() => {
+                    readAlert([n.id]);
+                    setOpen(false);
+                  }}
+                >
+                  <div className="dx-notification-when">
+                    {formatLogWhen(n.at)}
+                    {n.by ? ` · ${n.by}` : ''}
+                  </div>
+                  <div>
+                    <strong>{n.title}</strong>
+                    {n.ref ? <span className="text-muted"> &middot; {n.ref}</span> : null}
+                  </div>
+                  {n.text ? <div className="text-truncate">{n.text}</div> : null}
+                </Link>
+              ))}
+              {alerts.length > 8 ? <div className="px-3 pb-2 small text-muted">{alerts.length - 8} more</div> : null}
               <div className="dx-menu-divider" />
             </>
           ) : null}

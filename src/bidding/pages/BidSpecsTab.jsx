@@ -8,6 +8,7 @@ import SpecsMatrix from '../components/SpecsMatrix';
 import CurrencySection from '../components/SpecsCurrency';
 import RateCardModal from '../components/RateCardModal';
 import ServicesEditor from '../components/ServicesEditor';
+import { ClientTableModal, CpiReferencePanel, SpecialAndTargeting, StudyTypeCard } from '../components/SpecsExtras';
 import { ALL_DEVICES, DEVICE_OPTIONS, MAX_CUSTOM_ROWS, MAX_TARGET_GROUPS, isDeviceAgnostic, normalizeDevices } from '../constants';
 import { rateCardById } from '../rateCards';
 import { currencyCode } from '../currency';
@@ -69,14 +70,17 @@ function DeviceChecks({ value, onChange, disabled, error }) {
   );
 }
 
-// Tab 2: the assigned rate card (view only), fieldwork days, device compatibility, the bid's currency, the
-// feasibility / pricing matrix and optional additional services. Every amount on the tab is in the bid's currency.
+// Tab 2: the Study Type (chosen first), the assigned rate card (view only), fieldwork days, device compatibility,
+// special requirements, the bid's currency, the feasibility / pricing matrix (which the client's own table can fill),
+// the historical CPI / IR reference and optional additional services. Every amount on the tab is in the bid's
+// currency.
 export default function BidSpecsTab() {
-  const { bid, canEdit, basePath, specsDraft: specs, setSpecsDraft, specsDirty, saveSpecs, savingSpecs, discardSpecs, copyQuoteToEmail } = useOutletContext();
+  const { bid, setBid, canEdit, basePath, specsDraft: specs, setSpecsDraft, specsDirty, saveSpecs, savingSpecs, discardSpecs, copyQuoteToEmail } = useOutletContext();
   const navigate = useNavigate();
   const { confirm, toast } = useApp();
   const [showRequired, setShowRequired] = useState(false);
   const [rateCardOpen, setRateCardOpen] = useState(false);
+  const [tableOpen, setTableOpen] = useState(false);
 
   const errors = validateSpecs(specs, { complete: showRequired });
   const problems = errorCount(errors);
@@ -148,6 +152,34 @@ export default function BidSpecsTab() {
     if (result.errors) toast('error', 'Fix the highlighted specs before saving.');
   };
 
+  // The client's table becomes target groups of the matrix (replacing the current ones, or after them).
+  const applyTable = (columns, mode) => {
+    const next = mode === 'replace' ? columns : [...specs.columns, ...columns];
+    if (next.length > MAX_TARGET_GROUPS) {
+      toast('warning', `Up to ${MAX_TARGET_GROUPS} target groups: the table has too many for this mode.`);
+      return;
+    }
+    set({ columns: next });
+    setTableOpen(false);
+    setShowRequired(true);
+    toast('success', `${columns.length} target group${columns.length === 1 ? '' : 's'} filled from the client's table. Check them, then save.`);
+  };
+
+  // Point 5: the Study Type comes first; the specifications open once it is selected.
+  if (!bid.studyType) {
+    return (
+      <>
+        <StudyTypeCard bid={bid} onChanged={setBid} disabled={!canEdit} />
+        <div className="card dx-inner-card">
+          <div className="card-body text-center py-5 text-muted">
+            <h5 className="text-body">Select the Study Type to start</h5>
+            The rate card, devices, special requirements, the pricing matrix and the quote open once the study type is chosen.
+          </div>
+        </div>
+      </>
+    );
+  }
+
   const continueToProject = async () => {
     if (!canEdit) {
       navigate(`${basePath}/project`);
@@ -199,6 +231,7 @@ export default function BidSpecsTab() {
           , so it is recorded separately from the original specs.
         </div>
       ) : null}
+      <StudyTypeCard bid={bid} onChanged={setBid} disabled={!canEdit} />
       <div className="card dx-inner-card mb-3">
         <div className="card-body py-3">
           <div className="d-flex flex-wrap align-items-end justify-content-between dx-bid-spec-controls">
@@ -234,6 +267,7 @@ export default function BidSpecsTab() {
               + Add Target Group
             </button>
           </div>
+          <SpecialAndTargeting specs={specs} onChange={set} disabled={locked} />
           <small className="text-muted d-block mt-2">
             CPI is suggested from the assigned rate card ({card.name}) using each target group's audience, LOI and IR; type over a CPI to override it.
             FW Days is shown in the quote's FW Days column and notes; Device Compatibility sets the device line of the quote notes.
@@ -250,6 +284,11 @@ export default function BidSpecsTab() {
               <small className="text-muted">
                 {specs.columns.length} of {MAX_TARGET_GROUPS} target groups
               </small>
+              {canEdit ? (
+                <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => setTableOpen(true)} disabled={locked}>
+                  Import Client Table
+                </button>
+              ) : null}
               <AddRowMenu onAdd={addRow} currency={currencyCode(specs)} disabled={rowsAtMax || locked} disabledTitle={`Up to ${MAX_CUSTOM_ROWS} extra rows`} />
             </div>
           </div>
@@ -265,6 +304,8 @@ export default function BidSpecsTab() {
           </fieldset>
         </div>
       </div>
+
+      <CpiReferencePanel bid={bid} specs={specs} />
 
       <ServicesEditor specs={specs} onChange={setSpecsDraft} errors={errors} disabled={locked} />
 
@@ -296,6 +337,7 @@ export default function BidSpecsTab() {
       </div>
 
       <RateCardModal show={rateCardOpen} onClose={() => setRateCardOpen(false)} specs={specs} />
+      {tableOpen ? <ClientTableModal bid={bid} specs={specs} onApply={applyTable} onClose={() => setTableOpen(false)} /> : null}
     </>
   );
 }

@@ -13,7 +13,7 @@ import { createSurveyPath, surveyPath } from '../../utils/routes';
 // Who the order targets: its audiences with their devices. LOI and IR are shown once when every audience shares
 // them, and in a table against each audience when they differ.
 export function Targeting({ targeting }) {
-  const { audiences, groups, loi, ir, perAudience, device } = targeting;
+  const { audiences, groups, loi, ir, perAudience, device, special } = targeting;
   const shared = [loi && `LOI ${loi}`, ir && `IR ${ir}`].filter(Boolean).join(' · ');
   return (
     <>
@@ -43,7 +43,27 @@ export function Targeting({ targeting }) {
       )}
       {shared ? <div className="dx-bid-subnote">{shared}</div> : null}
       {device ? <div className="dx-bid-subnote">{device}</div> : null}
+      {special ? <div className="dx-bid-subnote dx-ord-sr">SR: {special}</div> : null}
     </>
+  );
+}
+
+// What needs attention after the order: open Sales requests, an N revision to approve, a value mismatch.
+export function OrderFlags({ order }) {
+  const flags = [];
+  if (order.openRequests) flags.push({ key: 'req', cls: 'badge-warning', text: 'Sales input requested', title: 'The PM asked Sales for input on a change' });
+  if (order.pendingRevision) flags.push({ key: 'rev', cls: 'badge-warning', text: 'N revision pending', title: 'An N revision is waiting for approval' });
+  if (order.closureCheck?.mismatch) flags.push({ key: 'mis', cls: 'badge-danger', text: 'Value mismatch', title: 'The closing value differs from the approved order value' });
+  if (order.changes?.length && !order.openRequests) flags.push({ key: 'chg', cls: 'badge-light', text: `${order.changes.length} change${order.changes.length === 1 ? '' : 's'}`, title: 'Specs changed after the order' });
+  if (!flags.length) return null;
+  return (
+    <div className="dx-ord-flags">
+      {flags.map((f) => (
+        <span key={f.key} className={`badge ${f.cls}`} title={f.title}>
+          {f.text}
+        </span>
+      ))}
+    </div>
   );
 }
 
@@ -147,6 +167,13 @@ export function ProjectAction({ order }) {
         title={`Bid ${order.bidCode} is Bid Lost / Rejected / Passed, so no project can be created from this order`}
       >
         Bid Closed
+      </button>
+    );
+  }
+  if (order.closure) {
+    return (
+      <button type="button" className="btn btn-sm dx-ord-project-btn dx-ord-project-done" disabled aria-disabled="true" title="The project was closed at its final value">
+        Closed
       </button>
     );
   }

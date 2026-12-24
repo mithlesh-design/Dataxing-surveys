@@ -7,12 +7,16 @@ import { countryName } from '../../data/constants';
 import { PM_NOTES_LOCKED, canEditPmNotes } from '../../data/users';
 import { useApp } from '../../context/AppContext';
 import { formatDateTime } from '../../utils/format';
-import { biddingApi } from '../../bidding/api/biddingApi';
-import { downloadDocument } from '../../bidding/api/fileStore';
+import { biddingApi, subscribeToData } from '../../bidding/api/biddingApi';
 import AdditionalMarkets from '../../bidding/components/AdditionalMarkets';
 import { SegmentTags } from '../../bidding/components/BidBits';
-import { formatBytes, formatDuration, formatMoney, formatUsd, signedMoney } from '../../bidding/format';
-import { BASE_CURRENCY, MIN_ORDER_VALUE_USD } from '../../bidding/constants';
+import InternalNotes from '../../bidding/components/InternalNotes';
+import { OrderAfterSale } from '../../bidding/components/OrderChanges';
+import { PresenceAlert } from '../../bidding/components/WorkspaceAlerts';
+import usePresence from '../../bidding/presence';
+import { mismatchLabel } from '../../bidding/orderChanges';
+import { formatDuration, formatMoney, formatUsd, signedMoney } from '../../bidding/format';
+import { BASE_CURRENCY, MIN_ORDER_VALUE_USD, PM_INBOX, studyTypeLabel } from '../../bidding/constants';
 import { MARKET_SOURCE, assignmentTime, durationLabel } from '../../bidding/orders';
 import { bidPath } from '../../bidding/paths';
 import AssignmentEmailModal from './AssignmentEmailModal';
@@ -30,6 +34,13 @@ const EVENT_TITLE = {
   project: (e) => `Project ${e.projectId} created${by(e)}`,
   email: (e) => `Email with the order details to ${e.pmName}`,
   markets: (e) => `Additional countries ${e.action}${e.source === MARKET_SOURCE.PROJECT ? ' in the project setup' : ''}${by(e)}: ${names(e.codes)}`,
+  orderMail: (e) => `New Order mail to the PM team (${e.to || PM_INBOX})${by(e)}`,
+  change: (e) => `Specs changed${by(e)}: ${e.text}`,
+  salesRequest: (e) => `Sales input requested${by(e)}: ${e.text}`,
+  salesReply: (e) => `Sales answered${by(e)}: ${e.text}`,
+  revision: (e) => `${e.text}${by(e)}`,
+  documents: (e) => `Documents${by(e)}: ${e.text}`,
+  closed: (e) => `Project closed${by(e)}`,
 };
 
 // Every stage of the order with its timestamp: bid email → (approval below the minimum) → order generated →
@@ -54,14 +65,20 @@ function Timeline({ order, now, onOpenEmail }) {
     if (e.type === 'project') note = e.projectName || '';
     if (e.type === 'email') {
       note = e.to;
-      const email = (order.emails || []).find((m) => m.at === e.at);
+      const email = (order.emails || []).find((m) => m.at === e.at && m.type !== 'orderMail');
       if (email) action = { label: 'View email', run: () => onOpenEmail(email) };
     }
+    if (e.type === 'orderMail') {
+      const email = (order.emails || []).find((m) => m.type === 'orderMail');
+      if (email) action = { label: 'View mail', run: () => onOpenEmail(email) };
+    }
+    if (e.type === 'closed' && order.closureCheck?.mismatch) note = `Value mismatch: ${mismatchLabel(order.closureCheck, order.currency)}`;
     if (e.type === 'created' && order.bidReceivedAt) note = `${formatDuration(new Date(e.at) - new Date(order.bidReceivedAt))} after the bid email`;
     if (e.type === 'assigned' && e.at === order.firstAssignedAt && Number.isFinite(order.assignDurationMs)) {
       note = `Time to assign: ${durationLabel(order.assignDurationMs)}`;
     }
-    items.push({ key: e.id, title: (EVENT_TITLE[e.type] || (() => e.type))(e), at: e.at, note, action, tone: e.type === 'unassigned' ? 'warn' : 'done' });
+    const tone = e.type === 'unassigned' || (e.type === 'closed' && order.closureCheck?.mismatch) ? 'warn' : 'done';
+    items.push({ key: e.id, title: (EVENT_TITLE[e.type] || (() => e.type))(e), at: e.at, note, action, tone });
   });
   if (!order.pmName) {
     const { tone } = assignmentTime(order, now);
@@ -210,33 +227,6 @@ function ScopeTable({ order }) {
   );
 }
 
-// Documents attached when the order was raised.
-function Documents({ list }) {
-  const { toast } = useApp();
-  const open = async (doc) => {
-    try {
-      if (!(await downloadDocument(doc))) toast('error', `${doc.name} is not stored in this browser.`);
-    } catch {
-      toast('error', `${doc.name} could not be opened.`);
-    }
-  };
-  return (
-    <ul className="list-unstyled mb-0">
-      {list.map((d) => (
-        <li key={d.id}>
-          <button type="button" className="btn btn-link btn-sm p-0 text-left" onClick={() => open(d)} title={`Download ${d.name}`}>
-            <Icon name="download" size={14} className="mr-1" />
-            {d.name}
-          </button>{' '}
-          <span className="text-muted small">
-            {d.type} &middot; {formatBytes(d.size)}
-          </span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 function Detail({ label, children }) {
   return (
     <div className="col-sm-6 dx-ord-detail">
@@ -253,6 +243,9 @@ export default function OrderDetailsModal({ orderKey, version = 0, now, onClose,
   const [state, setState] = useState({ loading: false, error: '', order: null });
   const [email, setEmail] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
+
+  // Someone changed the order in another tab: load it again.
+  useEffect(() => subscribeToData(() => setReloadKey((k) => k + 1)), []);
 
   useEffect(() => {
     if (!orderKey) {
@@ -282,6 +275,10 @@ export default function OrderDetailsModal({ orderKey, version = 0, now, onClose,
   const { order, loading, error } = state;
   // A reload after an edit elsewhere (PM notes) keeps showing the order meanwhile.
   const current = order && (order.projectId === orderKey || order.id === orderKey) ? order : null;
+  // Conflict alerts: who else has this order open.
+  const others = usePresence(current ? `order:${current.id}` : null, currentUser.name, 'order', false);
+  // The order's bid as the internal notes need it.
+  const noteBid = current ? { id: current.bidId, code: current.bidCode, internalNotes: current.internalNotes, orders: [current] } : null;
 
   let body;
   if (!current && loading) body = <Spinner className="py-4" label="Loading order" />;
@@ -289,6 +286,13 @@ export default function OrderDetailsModal({ orderKey, version = 0, now, onClose,
   else if (current) {
     body = (
       <>
+        <PresenceAlert others={others} what={current.projectId} />
+        {current.closureCheck?.mismatch ? (
+          <div className="alert alert-danger py-2 small" role="alert">
+            <strong>Value mismatch:</strong> the project closed at {formatMoney(current.closureCheck.value, current.currency)},{' '}
+            {mismatchLabel(current.closureCheck, current.currency)}.
+          </div>
+        ) : null}
         <div className="row">
           <Detail label="Bid ID">
             {current.bidExists ? (
@@ -322,6 +326,9 @@ export default function OrderDetailsModal({ orderKey, version = 0, now, onClose,
             ) : null}
           </Detail>
           <Detail label="Device Compatibility">{current.targeting.device || '—'}</Detail>
+          <Detail label="Special Requirements (SR)">{current.specialLabel || 'None'}</Detail>
+          <Detail label="Study Type">{studyTypeLabel(current.studyType) || '—'}</Detail>
+          <Detail label="Expected GM">{Number.isFinite(current.gm) ? `${current.gm}%` : '—'}</Detail>
           <Detail label="Raised By">
             {current.raisedBy || '—'}
             {current.bidOwner && current.bidOwner !== current.raisedBy ? <div className="dx-bid-subnote">Bid owner: {current.bidOwner}</div> : null}
@@ -362,13 +369,9 @@ export default function OrderDetailsModal({ orderKey, version = 0, now, onClose,
             </div>
             <div className="dx-ord-detail-value dx-ord-notes-full">{current.notes || <span className="text-muted">No notes</span>}</div>
           </div>
-          <div className="col-12 dx-ord-detail">
-            <div className="dx-ord-detail-label">Documents</div>
-            <div className="dx-ord-detail-value">
-              {current.documents.length ? <Documents list={current.documents} /> : <span className="text-muted">No documents attached</span>}
-            </div>
-          </div>
         </div>
+
+        <OrderAfterSale order={current} onChanged={changed} />
 
         <h6 className="dx-section-title mt-3">Timeline</h6>
         <Timeline order={current} now={now} onOpenEmail={setEmail} />
@@ -377,7 +380,15 @@ export default function OrderDetailsModal({ orderKey, version = 0, now, onClose,
         <ScopeTable order={current} />
 
         <h6 className="dx-section-title mt-3">Additional countries</h6>
-        <AdditionalMarkets order={current} />
+        <AdditionalMarkets order={current} editable={!current.bidClosed && !current.closure} onChanged={changed} />
+
+        <InternalNotes
+          bid={noteBid}
+          orderId={current.id}
+          className="mt-3"
+          compact
+          onSaved={() => setReloadKey((k) => k + 1)}
+        />
       </>
     );
   }

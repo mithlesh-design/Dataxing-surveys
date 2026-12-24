@@ -3,7 +3,7 @@
 // kept in the bid's acknowledgement history.
 import { BID_STATUS } from './constants';
 import { formatDuration } from './format';
-import { clientNoticeEmail } from './reply';
+import { templateEmail } from './reply';
 
 export const ACK_UNITS = [
   { value: 'minutes', one: 'minute', many: 'minutes', minutes: 1 },
@@ -54,18 +54,19 @@ export const canAcknowledge = (bid) => bid.status === BID_STATUS.IN_PROGRESS && 
 export const acknowledgementsOf = (bid) => bid.acknowledgements || [];
 export const latestAck = (bid) => acknowledgementsOf(bid).slice(-1)[0] || null;
 
-// The line of the email that commits to the response time. A second acknowledgement thanks the client for waiting.
-export const ackSentence = (label, followUp = false) =>
-  followUp
-    ? `Thank you for your patience. Our team is still reviewing the requirements and will get back to you with an update within the next ${label}.`
-    : `Thank you for sharing your request. Our team is currently reviewing the requirements and will get back to you with an update within the next ${label}.`;
+// The template of the next acknowledgement: the standard one, or "new response time" when one was already sent.
+export const ackTemplateKey = (bid) => (acknowledgementsOf(bid).length > 0 ? 'acknowledgementUpdate' : 'acknowledgement');
+
+// What {responseTime} becomes in the email: "within the next 2 hours".
+export const responseTimePhrase = (label) => `within the next ${label}`;
 
 /**
  * The acknowledgement for `bid` (with its thread and orders) signed by `sender`, committing to `duration`
- * (from ackDuration), on the bid's thread (see reply.clientNoticeEmail). Returns { to, cc, subject, html, text }.
+ * (from ackDuration), on the bid's thread (see reply.templateEmail). `sections` is the wording edited for this email.
+ * Returns { to, cc, subject, html, text }.
  */
-export const acknowledgementEmail = (bid, sender, duration) =>
-  clientNoticeEmail(bid, sender, [ackSentence(duration.label, acknowledgementsOf(bid).length > 0)]);
+export const acknowledgementEmail = (bid, sender, duration, sections) =>
+  templateEmail(bid, sender, ackTemplateKey(bid), { responseTime: responseTimePhrase(duration.label) }, sections);
 
 /**
  * Where the latest commitment stands, for the badges: null when the bid was never acknowledged.

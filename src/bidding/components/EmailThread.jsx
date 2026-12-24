@@ -1,15 +1,64 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import Icon from '../../components/Icons';
+import { useApp } from '../../context/AppContext';
 import { formatDateTime } from '../../utils/format';
+import { downloadDocument } from '../api/fileStore';
 import { BIDS_INBOX } from '../constants';
 import { formatBytes, initials } from '../format';
-import { quoteRef, sanitizeEmailHtml } from '../quoteEmail';
+import { quoteRef, sanitizeEmailHtml, splitTrail } from '../quoteEmail';
 
-// HTML emails are shown sanitised; older emails that only have plain text keep their line breaks.
+// HTML emails are shown sanitised; older emails that only have plain text keep their line breaks. The earlier
+// emails quoted under a reply (the email trail) are folded, as in a mail client.
 function MessageBody({ message }) {
-  const html = useMemo(() => (message.html ? sanitizeEmailHtml(message.html) : ''), [message.html]);
-  if (!html) return <div className="dx-bid-mail-body">{message.body}</div>;
-  return <div className="dx-bid-mail-body dx-bid-mail-html" dangerouslySetInnerHTML={{ __html: html }} />;
+  const [showTrail, setShowTrail] = useState(false);
+  const parts = useMemo(() => (message.html ? splitTrail(sanitizeEmailHtml(message.html)) : null), [message.html]);
+  if (!parts) return <div className="dx-bid-mail-body">{message.body}</div>;
+  return (
+    <>
+      <div className="dx-bid-mail-body dx-bid-mail-html" dangerouslySetInnerHTML={{ __html: parts.main }} />
+      {parts.trail ? (
+        <>
+          <button type="button" className="btn btn-sm btn-light dx-trail-toggle" onClick={() => setShowTrail((v) => !v)} aria-expanded={showTrail}>
+            {showTrail ? 'Hide the email trail' : '••• Show the email trail'}
+          </button>
+          {showTrail ? <div className="dx-bid-mail-body dx-bid-mail-html dx-bid-mail-trail" dangerouslySetInnerHTML={{ __html: parts.trail }} /> : null}
+        </>
+      ) : null}
+    </>
+  );
+}
+
+// An attachment: files attached when the bid was logged by hand are stored in this browser and can be downloaded.
+function Attachment({ a }) {
+  const { toast } = useApp();
+  const content = (
+    <>
+      <Icon name="attachFile" size={14} />
+      <span className="dx-bid-chip-name">{a.name}</span>
+      <span className="text-muted">{formatBytes(a.size)}</span>
+    </>
+  );
+  if (!a.stored) {
+    return (
+      <li className="dx-bid-chip" title={a.name}>
+        {content}
+      </li>
+    );
+  }
+  return (
+    <li>
+      <button
+        type="button"
+        className="dx-bid-chip dx-bid-chip-link"
+        title={`Download ${a.name}`}
+        onClick={async () => {
+          if (!(await downloadDocument(a))) toast('error', `${a.name} is not stored in this browser.`);
+        }}
+      >
+        {content}
+      </button>
+    </li>
+  );
 }
 
 function Message({ message, isNew, onForward }) {
@@ -28,7 +77,14 @@ function Message({ message, isNew, onForward }) {
               {message.from.name && message.from.name !== message.from.email && (
                 <span className="text-muted"> &lt;{message.from.email}&gt;</span>
               )}
-              {message.closing ? <span className="dx-ack-badge dx-close-mail-badge ml-2">Closing email</span> : null}
+              {message.closing ? <span className="dx-ack-badge dx-close-mail-badge ml-2">Lost / Pass email</span> : null}
+              {message.followUp ? <span className="dx-ack-badge dx-fu-mail-badge ml-2">Follow-up {message.followUp.n}</span> : null}
+              {message.revision && !out ? (
+                <span className="dx-ack-badge dx-rev-mail-badge ml-2" title="This email may change the requirements: review the Specs">
+                  Requirement update
+                </span>
+              ) : null}
+              {message.mergedFrom ? <span className="badge badge-light ml-2">Merged from {message.mergedFrom}</span> : null}
               {message.ack ? (
                 <span className="dx-ack-badge dx-ack-mail-badge ml-2" title={`Committed: update by ${formatDateTime(message.ack.dueAt)}`}>
                   Acknowledgement &middot; update within {message.ack.label}
@@ -75,11 +131,7 @@ function Message({ message, isNew, onForward }) {
       {message.attachments.length ? (
         <ul className="dx-bid-attachments list-unstyled mb-0" aria-label="Attachments">
           {message.attachments.map((a) => (
-            <li key={a.name} className="dx-bid-chip" title={a.name}>
-              <Icon name="attachFile" size={14} />
-              <span className="dx-bid-chip-name">{a.name}</span>
-              <span className="text-muted">{formatBytes(a.size)}</span>
-            </li>
+            <Attachment key={a.id || a.name} a={a} />
           ))}
         </ul>
       ) : null}

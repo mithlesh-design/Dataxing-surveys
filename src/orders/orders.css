@@ -280,3 +280,19 @@
   text-transform: none;
   letter-spacing: 0;
 }
+
+/* ---------- Order list: special requirements and after-the-order flags ---------- */
+.dx-ord-sr {
+  font-weight: 600;
+}
+.dx-ord-flags {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 3px;
+  margin-top: 4px;
+}
+.dx-ord-flags .badge {
+  font-size: 10.5px;
+  font-weight: 600;
+}

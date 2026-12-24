@@ -3,10 +3,11 @@ import EmailFrame from '../../bidding/components/EmailFrame';
 import { BIDS_INBOX, BIDS_INBOX_NAME } from '../../bidding/constants';
 import { formatDateTime } from '../../utils/format';
 
-// The email a PM got when an order was assigned to them (an entry of order.emails). `email` null = closed.
+// An email of order.emails: the one a PM got when the order was assigned to them, or the internal New Order mail to
+// the PM team. `email` null = closed.
 export default function AssignmentEmailModal({ email, onClose }) {
   return (
-    <Modal show={Boolean(email)} onClose={onClose} size="lg" title="Assignment email">
+    <Modal show={Boolean(email)} onClose={onClose} size="lg" title={email?.type === 'orderMail' ? 'New Order mail (internal)' : 'Assignment email'}>
       {email ? (
         <>
           <dl className="dx-bid-mail-meta dx-bid-preview-meta">

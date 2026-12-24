@@ -5,6 +5,10 @@ import BidWorkspace from './pages/BidWorkspace';
 import BidEmailTab from './pages/BidEmailTab';
 import BidSpecsTab from './pages/BidSpecsTab';
 import BidProjectTab from './pages/BidProjectTab';
+import FollowUpsPage from './pages/FollowUpsPage';
+import InsightsPage from './pages/InsightsPage';
+import ReportsPage from './pages/ReportsPage';
+import TemplatesPage from './pages/TemplatesPage';
 import { BIDDING_PATH } from './paths';
 import './bidding.css';
 
@@ -18,6 +22,10 @@ function BidWorkspaceRoute() {
 export const biddingRoutes = [
   { path: 'bidding', element: <BidListPage /> },
   { path: 'bidding/new', element: <BidCreatePage /> },
+  { path: 'bidding/follow-ups', element: <FollowUpsPage /> },
+  { path: 'bidding/insights', element: <InsightsPage /> },
+  { path: 'bidding/reports', element: <ReportsPage /> },
+  { path: 'bidding/templates', element: <TemplatesPage /> },
   {
     path: 'bidding/details/:bidId',
     element: <BidWorkspaceRoute />,

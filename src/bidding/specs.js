@@ -14,6 +14,8 @@
 //   }],
 //   fieldworkDays,                            // optional free text such as "5–7", shown as FW Days in the quote
 //   devices: ['desktop', 'tablet', 'mobile'], // devices the survey must work on (all = device agnostic)
+//   special: ['fc', 'et'], specialOther,      // special requirements (SR), see SPECIAL_REQUIREMENTS
+//   targetingApproach,                        // optional: completes "our targeting approach would be …" in the quote
 //   currency, currencyOther, fxRate,          // the bid's currency and rate (see currency.js)
 //   services: [{ id, name, cost, timeline, note }], // optional additional services (programming, hosting...)
 // }
@@ -31,6 +33,7 @@ import {
   MAX_TARGET_GROUPS,
   normalizeDevices,
   normalizeSegments,
+  normalizeSpecial,
 } from './constants';
 import { currencyErrors, currencyFields } from './currency';
 import { formatMoney, signedMoney } from './format';
@@ -101,8 +104,18 @@ export const emptySpecs = (segments = DEFAULT_SEGMENTS) => ({
   columns: segmentGroups(normalizeSegments(segments).length ? segments : DEFAULT_SEGMENTS),
   fieldworkDays: '',
   devices: [...ALL_DEVICES],
+  special: [],
+  specialOther: '',
+  targetingApproach: '',
   ...currencyFields(),
   services: [],
+});
+
+// The special requirements and targeting approach fields of `specs`, cleaned (for saving and reading).
+export const extraSpecFields = (specs = {}) => ({
+  special: normalizeSpecial(specs.special),
+  specialOther: String(specs.specialOther ?? '').trim().slice(0, 120),
+  targetingApproach: String(specs.targetingApproach ?? '').trim().slice(0, 300),
 });
 
 const str = (v) => (v === null || v === undefined ? '' : String(v));
@@ -145,6 +158,7 @@ export const specsFromBid = (bid) => {
     columns: (bid.specs?.columns || []).map((c) => normalizeColumn(c, rows)),
     fieldworkDays: str(bid.specs?.fieldworkDays),
     devices: normalizeDevices(bid.specs?.devices),
+    ...extraSpecFields(bid.specs || {}),
     ...currencyFields(bid.specs || {}),
     services: (bid.specs?.services || []).map(normalizeService),
   };

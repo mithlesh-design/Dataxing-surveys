@@ -7,11 +7,12 @@
 import DOMPurify from 'dompurify';
 import { countryName } from '../data/constants';
 import { formatDateTime } from '../utils/format';
-import { devicesQuote, segmentLabel } from './constants';
+import { devicesQuote, segmentLabel, specialLabel } from './constants';
 import { currencyCode, currencyErrors, exchangeRate } from './currency';
 import { formatMoney, signedMoney } from './format';
 import { specsInCurrency } from './raiseOrder';
 import { quotedServices, scopeRows } from './specs';
+import { filledLines, templateSections } from './templates';
 
 // ---------- subject ----------
 
@@ -55,12 +56,19 @@ export const escapeHtml = (value) =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
-const FONT = 'font-family:Calibri, Arial, sans-serif;font-size:14px;line-height:1.4;color:#000000;';
-const P_STYLE = `margin:0 0 16px 0;${FONT}`;
+// Calibri 11pt, as in the standard templates (Template_DX).
+const FONT = 'font-family:Calibri, Arial, sans-serif;font-size:11pt;line-height:1.4;color:#000000;';
+const P_STYLE = `margin:0 0 14px 0;${FONT}`;
 const HEAD_BG = '#FCE4D6';
 const TOTAL_BG = '#767171';
 
 export const para = (html, extra = '') => `<p style="${P_STYLE}${extra}">${html}</p>`;
+
+// A bulleted list (the quote notes), styled inline for email clients.
+export const bullets = (items) =>
+  items.length
+    ? `<ul style="margin:0 0 14px 0;padding:0 0 0 24px;${FONT}">${items.map((html) => `<li style="margin:0 0 4px 0;${FONT}">${html}</li>`).join('')}</ul>`
+    : '';
 // 16px gap between tables (Outlook ignores table margins).
 export const SPACER = '<p style="margin:0;font-size:16px;line-height:16px;mso-line-height-rule:exactly;">&nbsp;</p>';
 
@@ -150,6 +158,9 @@ export const quoteModel = (usdSpecs) => {
   return {
     currency,
     description: joinList(scope.map((g) => g.name)),
+    // "Targeting approach" typed on the Specs tab, else the target groups' names.
+    targeting: String(specs.targetingApproach || '').trim() || joinList(scope.map((g) => g.name)),
+    special: specialLabel(specs.special, specs.specialOther),
     showIr,
     showLoi,
     columns,
@@ -168,15 +179,17 @@ export const quoteModel = (usdSpecs) => {
   };
 };
 
-// The targeting line and the line that introduces the table, in one paragraph. IR and LOI are in the table.
-const introLines = (q) => {
-  const held = [q.showIr && 'IR', q.showLoi && 'LOI'].filter(Boolean);
-  const assuming = held.length ? `, assuming the ${held.join(' and ')} shown below ${held.length > 1 ? 'hold' : 'holds'}` : '';
-  return [
-    `As per the shared requirements, our targeting approach would be ${escapeHtml(q.description)}${assuming}.`,
-    'Kindly refer below our estimates as per your kind consideration:-',
-  ].join('<br>');
-};
+// What the quote template's placeholders are filled with.
+const quoteValues = (q, extra = {}) => ({
+  targetingApproach: escapeHtml(q.targeting),
+  deviceLine: escapeHtml(`${q.deviceLine}.`),
+  fieldworkSentence: q.fieldwork ? escapeHtml(` Also, we would need around ${q.fieldwork} in the field.`) : '',
+  specialLine: q.special ? escapeHtml(`Special requirements: ${q.special}.`) : '',
+  ...extra,
+});
+
+// Template lines are plain text with placeholders: escape the text, keep the (already escaped) values.
+const htmlLines = (lines, values) => filledLines((lines || []).map(escapeHtml), values);
 
 // Label cells span the columns before "Total Cost"; amounts span "Total Cost" and the columns after it.
 const splitSpans = (columns) => {
@@ -254,17 +267,6 @@ const servicesTable = (q) => {
   return table(rows);
 };
 
-const notesBlock = (q) =>
-  para(
-    [
-      `**${escapeHtml(q.deviceLine)}**`,
-      'In case there is any change in IR or LOI, we would need to revise the cost accordingly.',
-      `Survey would be administered in English/native language.${q.fieldwork ? ` Also, we would need around ${escapeHtml(q.fieldwork)} in field.` : ''}`,
-      'Please feel free to get back to us in case of any concern, happy to assist.',
-    ].join('<br>'),
-    'font-style:italic;',
-  );
-
 // Why there is no quote for the specs (quoteHtml gave ''), for the warning shown instead. `where` names the tab.
 export const noQuoteMessage = (specs, where = '') =>
   Object.keys(currencyErrors(specs)).length
@@ -275,16 +277,24 @@ export const noQuoteMessage = (specs, where = '') =>
 export const QUOTE_ATTR = 'data-dx-quote';
 
 /**
- * The HTML quote block: the targeting and estimates lines, one quote table (target groups with their segment, IR
- * and LOI, markets, N, CPI and costs), the additional services table (only when the bid has services) and the
- * notes. Returns '' when nothing can be quoted.
+ * The HTML quote block, in the Bid Template format: "Hi <name>," (`greetingName`, when given), the opening lines
+ * with the targeting approach, one quote table (target groups with their segment, IR and LOI, markets, N, CPI and
+ * costs), the additional services table (only when the bid has services), the notes as bullets and the closing
+ * lines. The wording comes from the quote template (see templates.js; `sections` overrides it). Returns '' when
+ * nothing can be quoted.
  */
-export const quoteHtml = (specs) => {
+export const quoteHtml = (specs, { greetingName = '', sections, values = {} } = {}) => {
   const q = quoteModel(specs);
   if (!q) return '';
-  const parts = [para(introLines(q), 'font-style:italic;'), quoteTable(q), SPACER];
+  const t = sections || templateSections('quote');
+  const v = quoteValues(q, values);
+  const parts = [];
+  if (greetingName) parts.push(para(`Hi ${escapeHtml(greetingName)},`));
+  htmlLines(t.intro, v).forEach((l) => parts.push(para(l)));
+  parts.push(quoteTable(q), SPACER);
   if (q.services.length) parts.push(servicesTable(q), SPACER);
-  parts.push(notesBlock(q));
+  parts.push(bullets(htmlLines(t.notes, v)));
+  htmlLines(t.closing, v).forEach((l) => parts.push(para(l)));
   return `<div ${QUOTE_ATTR}="1">${parts.join('')}</div>`;
 };
 
@@ -302,13 +312,21 @@ const BLOCK_TAGS = new Set(['P', 'DIV', 'TABLE', 'UL', 'OL', 'BLOCKQUOTE', 'H1',
 
 // Marks the forwarded part of a forward (header + original email) in the editor. Removed before sending.
 export const FORWARD_ATTR = 'data-dx-forward';
+// Marks the email trail under a reply (the earlier emails of the thread, newest first). It is kept in the sent
+// email, so the thread view can fold it away like a mail client does.
+export const TRAIL_ATTR = 'data-dx-trail';
 
 // Where a quote goes when there is no cursor: above a forwarded email, else above the closing line / sign-off,
 // else at the end.
-export const defaultQuoteAnchor = (root) =>
-  root.querySelector(`[${FORWARD_ATTR}]`) ||
-  [...root.children].find((el) => /^(looking forward|best regards)/i.test(el.textContent.trim())) ||
-  null;
+export const defaultQuoteAnchor = (root) => {
+  const kids = [...root.children];
+  return (
+    root.querySelector(`[${FORWARD_ATTR}]`) ||
+    kids.find((el) => !el.hasAttribute(TRAIL_ATTR) && /^(looking forward|best regards)/i.test(el.textContent.trim())) ||
+    kids.find((el) => el.hasAttribute(TRAIL_ATTR)) ||
+    null
+  );
+};
 
 export const htmlFragment = (html) => {
   const tpl = document.createElement('template');
@@ -359,6 +377,7 @@ export const finalizeBodyHtml = (bodyHtml) => {
   const root = tpl.content;
   root.querySelectorAll(`[${QUOTE_ATTR}], [${FORWARD_ATTR}]`).forEach((el) => el.replaceWith(...el.childNodes));
   [...root.querySelectorAll('div')].reverse().forEach((div) => {
+    if (div.hasAttribute(TRAIL_ATTR)) return;
     if ([...div.children].some((c) => BLOCK_TAGS.has(c.tagName))) {
       div.replaceWith(...div.childNodes);
       return;
@@ -448,13 +467,48 @@ export const htmlToText = (html) => {
  * The body of a thread email as editable HTML: a sent HTML email keeps its tables, colours and merged cells
  * (sanitised, without the outer page wrapper); a plain-text email gets its line breaks as <br>.
  */
-export const emailBodyHtml = (message) => {
+export const emailBodyHtml = (message, { withoutTrail = false } = {}) => {
   if (!message.html) return para(textToHtml(message.body));
   const tpl = document.createElement('template');
   tpl.innerHTML = sanitizeEmailHtml(message.html);
+  if (withoutTrail) tpl.content.querySelectorAll(`[${TRAIL_ATTR}]`).forEach((el) => el.remove());
   const kids = [...tpl.content.children];
   const wrapper = kids.length === 1 && kids[0].matches('table[role="presentation"]') ? kids[0].querySelector('td') : null;
   return wrapper ? wrapper.innerHTML : tpl.innerHTML;
+};
+
+// "From: … / Sent: … / To: … / Cc: … / Subject: …" above an earlier email in a trail, as Outlook shows it.
+const trailHeader = (message) => {
+  const from = message.from.name && message.from.name !== message.from.email ? `${message.from.name} <${message.from.email}>` : message.from.email;
+  const rows = [
+    ['From', from],
+    ['Sent', formatDateTime(message.at)],
+    ['To', message.to.join('; ')],
+    ...(message.cc.length ? [['Cc', message.cc.join('; ')]] : []),
+    ['Subject', message.subject],
+  ];
+  return para(rows.map(([k, v]) => `<b>${k}:</b> ${escapeHtml(v)}`).join('<br>'), 'border-top:1px solid #B5C4DF;padding-top:8px;');
+};
+
+/**
+ * The email trail of a reply: every earlier email of `thread`, newest first, each under its From / Sent / To /
+ * Subject header (each email without the trail it carried itself, so nothing is repeated). '' for an empty thread.
+ */
+export const trailHtml = (thread) => {
+  const earlier = (thread || []).slice().reverse();
+  if (!earlier.length) return '';
+  return `<div ${TRAIL_ATTR}="1">${earlier.map((m) => `${trailHeader(m)}${emailBodyHtml(m, { withoutTrail: true })}`).join('')}</div>`;
+};
+
+/** `html` split into the email itself and its trail (null when it has none), for the thread view. */
+export const splitTrail = (html) => {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+  const trail = tpl.content.querySelector(`[${TRAIL_ATTR}]`);
+  if (!trail) return { main: html, trail: null };
+  const trailOuter = trail.outerHTML;
+  trail.remove();
+  return { main: tpl.innerHTML, trail: trailOuter };
 };
 
 /** Forward body: an empty line for a note, the forwarded-message header, then the original email. */

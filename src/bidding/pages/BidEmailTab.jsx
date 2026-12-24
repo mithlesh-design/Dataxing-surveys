@@ -6,6 +6,7 @@ import EmailThread from '../components/EmailThread';
 import ReplyComposer from '../components/ReplyComposer';
 import { BidActivityCard, BidInfoCard } from '../components/BidSideCards';
 import { AckHistoryCard } from '../components/Acknowledge';
+import InternalNotes from '../components/InternalNotes';
 import useNow from '../hooks/useNow';
 import { buildReply, isReplyDirty, isUnreadReply } from '../reply';
 
@@ -48,12 +49,15 @@ export default function BidEmailTab() {
           newIds={fresh}
           onForward={canEdit ? forwardMessage : undefined}
           footer={
-            canEdit ? <ReplyComposer bid={bid} reply={reply} setReply={setReply} specs={specsDraft} specsDirty={specsDirty} onSent={setBid} /> : null
+            canEdit ? (
+              <ReplyComposer bid={bid} reply={reply} setReply={setReply} specs={specsDraft} savedSpecs={savedSpecs} specsDirty={specsDirty} onSent={setBid} />
+            ) : null
           }
         />
       </div>
       <div className="col-lg-4">
         <BidInfoCard bid={bid} savedSpecs={savedSpecs} specsDraft={specsDirty ? specsDraft : null} onChanged={setBid} specsPath={`${basePath}/specs`} now={now} />
+        <InternalNotes bid={bid} onSaved={setBid} />
         <AckHistoryCard bid={bid} onSent={setBid} now={now} />
         <BidActivityCard bid={bid} />
       </div>

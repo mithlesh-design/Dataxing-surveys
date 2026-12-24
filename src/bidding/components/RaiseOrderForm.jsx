@@ -7,7 +7,8 @@ import { countryName } from '../../data/constants';
 import { formatDateTime } from '../../utils/format';
 import { biddingApi } from '../api/biddingApi';
 import { saveFile } from '../api/fileStore';
-import { BASE_CURRENCY, BID_STATUS, MIN_ORDER_VALUE_USD, ORDER_CURRENCIES, ORDER_TYPE_OTHERS, ORDER_TYPES, UNASSIGNED } from '../constants';
+import { BASE_CURRENCY, BID_STATUS, MIN_ORDER_VALUE_USD, ORDER_CURRENCIES, ORDER_TYPE_OTHERS, ORDER_TYPES, PM_INBOX, UNASSIGNED, specialLabel } from '../constants';
+import { formatBytes } from '../format';
 import { rateLabel } from '../currency';
 import { currencyPrefix, formatMoney, formatUsd, signedMoney } from '../format';
 import {
@@ -36,14 +37,33 @@ const currencyText = (code, form) => {
   return code === BASE_CURRENCY || !code ? label : `${label} · ${rateLabel(form)}`;
 };
 
+// Files the client sent on the bid's thread: they go to the PM with the order automatically (point 2).
+const clientFiles = (bid) => {
+  const seen = new Set();
+  return bid.thread
+    .filter((m) => m.direction === 'in')
+    .flatMap((m) => (m.attachments || []).map((a) => ({ ...a, from: m.from.name || m.from.email, at: m.at })))
+    .filter((a) => {
+      const key = `${a.name}|${a.size}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+};
+
+// A new order form: the methodology starts from the bid's Study Type.
+const startForm = (bid) => ({ ...blankOrderForm(), orderType: bid.studyType || '', methodology: bid.studyTypeOther || '' });
+
 /**
- * Raise Order (Project tab): methodology, final N and CPI per market, the order value they give, the minimum order
- * value approval, documents and notes for the PM. Raising generates the order's DXD project ID. The order is in
- * the currency chosen on the Specs tab (`specsPath`), at its exchange rate.
+ * Raise Order (Project tab): methodology (from the Study Type), final N and CPI per market, the order value they give,
+ * the expected GM, the minimum order value approval, documents and notes for the PM. The client's files from the bid
+ * emails go with the order. Raising generates the order's DXD project ID and sends the internal New Order mail to the
+ * PM team. The order is in the currency chosen on the Specs tab (`specsPath`), at its exchange rate.
  */
 export default function RaiseOrderForm({ bid, specs, specsPath, blocked, blockedNote, blockedReason, formRef, onRaised, onBidChange }) {
   const { toast, confirm, currentUser } = useApp();
-  const [entered, setForm] = useState(blankOrderForm);
+  const [entered, setForm] = useState(() => startForm(bid));
+  const files = clientFiles(bid);
   const form = orderForm(specs, entered);
   // The minimum order value is in USD; it is shown in the order's currency too.
   const min = usdInCurrency(form, MIN_ORDER_VALUE_USD);
@@ -102,9 +122,9 @@ export default function RaiseOrderForm({ bid, specs, specsPath, blocked, blocked
     try {
       await Promise.all(documents.map((d) => saveFile(d.id, d.file)));
       const { bid: saved, order } = await biddingApi.raiseOrder(bid.id, { ...form, documents }, currentUser.name);
-      toast('success', `${order.projectId} generated: order raised and added to the PM queue. ${saved.code} is now ${BID_STATUS.ORDERED}.`, { timeout: 6000 });
+      toast('success', `${order.projectId} generated: order raised, New Order mail sent to ${PM_INBOX}. ${saved.code} is now ${BID_STATUS.ORDERED}.`, { timeout: 6000 });
       setLastRaised(order);
-      setForm(blankOrderForm());
+      setForm(startForm(saved));
       setDocuments([]);
       setShowErrors(false);
       onRaised(saved, order);
@@ -146,7 +166,8 @@ export default function RaiseOrderForm({ bid, specs, specsPath, blocked, blocked
         {lastRaised ? (
           <div className="alert alert-success py-2 small" role="status">
             <strong>{lastRaised.projectId}</strong> generated automatically. The order ({formatMoney(lastRaised.total, lastRaised.currency)}) is in the PM
-            queue. <Link to={orderPath(lastRaised.projectId)}>Open in Orders</Link>
+            queue and the New Order mail (&ldquo;&lt;Internal&gt;[New Order] - {lastRaised.bidCode}&rdquo;) went to {PM_INBOX}.{' '}
+            <Link to={orderPath(lastRaised.projectId)}>Open in Orders</Link>
           </div>
         ) : null}
         {bid.orders.length ? (
@@ -168,7 +189,7 @@ export default function RaiseOrderForm({ bid, specs, specsPath, blocked, blocked
             <input id="order-owner" className="form-control" value={bid.assignedTo || UNASSIGNED} readOnly />
           </Field>
 
-          <Field label="Methodology" required htmlFor="order-type" error={err('orderType')}>
+          <Field label="Methodology" required htmlFor="order-type" error={err('orderType')} hint={bid.studyType ? 'From the Study Type' : undefined}>
             <select
               id="order-type"
               className={`form-control ${err('orderType') ? 'is-invalid' : ''}`}
@@ -250,6 +271,26 @@ export default function RaiseOrderForm({ bid, specs, specsPath, blocked, blocked
             </div>
           </Field>
 
+          <Field label="Expected GM (%)" htmlFor="order-gm" hint="Optional; goes to the PM team in the New Order mail" error={err('gm')}>
+            <input
+              id="order-gm"
+              type="number"
+              min={0}
+              max={100}
+              step="0.1"
+              inputMode="decimal"
+              className={`form-control ${err('gm') ? 'is-invalid' : ''}`}
+              placeholder="e.g. 35"
+              value={form.gm}
+              onChange={(e) => set({ gm: e.target.value })}
+            />
+          </Field>
+          {specialLabel(specs.special, specs.specialOther) ? (
+            <p className="small mb-2">
+              Special requirements (SR): <strong>{specialLabel(specs.special, specs.specialOther)}</strong>
+            </p>
+          ) : null}
+
           <dl className="dx-bid-order-value" aria-live="polite">
             <div className="dx-bid-order-value-main">
               <dt>Order value{currency ? ` (${currency})` : ''}</dt>
@@ -290,7 +331,20 @@ export default function RaiseOrderForm({ bid, specs, specsPath, blocked, blocked
         {!blocked && priced && belowMinimum(pricing.valueUsd) ? <OrderApproval bid={bid} value={pricing.valueUsd} form={form} onBidChange={onBidChange} /> : null}
 
         <fieldset disabled={blocked || raising} className="dx-bid-fieldset">
-          <Field label="Documents" hint="Screener, questionnaire, project brief or any other document">
+          <Field label="Client files" hint="From the client's emails: sent to the PM with the order automatically">
+            {files.length ? (
+              <ul className="list-unstyled mb-0 small dx-client-files">
+                {files.map((f) => (
+                  <li key={`${f.name}-${f.size}`}>
+                    &#128206; {f.name} <span className="text-muted">({formatBytes(f.size)}, from {f.from})</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <span className="small text-muted">The client sent no files on this thread.</span>
+            )}
+          </Field>
+          <Field label="More documents" hint="Screener, questionnaire, project brief or any other document">
             <OrderDocuments value={documents} onChange={setDocuments} disabled={blocked || raising} />
           </Field>
           <Field label="Notes for PM" htmlFor="order-notes" hint="Optional">

@@ -7,9 +7,12 @@ import { biddingApi } from '../api/biddingApi';
 import AdditionalMarkets from '../components/AdditionalMarkets';
 import AssigneeSelect from '../components/AssigneeSelect';
 import { SegmentTags } from '../components/BidBits';
+import InternalNotes from '../components/InternalNotes';
+import { OrderAfterSale } from '../components/OrderChanges';
+import { orderPath } from '../../orders/paths';
 import OrderQueue from '../components/OrderQueue';
 import RaiseOrderForm from '../components/RaiseOrderForm';
-import { PM_INBOX, devicesLabel, segmentLabel } from '../constants';
+import { PM_INBOX, devicesLabel, segmentLabel, specialLabel } from '../constants';
 import { ORDERS_PATH } from '../../orders/paths';
 import { formatMoney, signedMoney } from '../format';
 import { BASE_CURRENCY } from '../constants';
@@ -117,7 +120,9 @@ export default function BidProjectTab() {
                 </Link>
               </div>
               <p className="small text-muted mb-2">
-                Device compatibility: <strong className="text-body">{devicesLabel(savedSpecs.devices)}</strong>
+                Study type: <strong className="text-body">{bid.studyTypeLabel || '—'}</strong> &middot; Device compatibility:{' '}
+                <strong className="text-body">{devicesLabel(savedSpecs.devices)}</strong> &middot; Special requirements (SR):{' '}
+                <strong className="text-body">{specialLabel(savedSpecs.special, savedSpecs.specialOther) || 'None'}</strong>
               </p>
               <div className="table-responsive">
                 <table className="table table-sm table-bordered dx-table mb-0">
@@ -236,6 +241,27 @@ export default function BidProjectTab() {
           />
         </div>
       </div>
+
+      {bid.orders.map((o) => (
+        <div key={o.id} className="card dx-inner-card mb-4">
+          <div className="card-body">
+            <div className="d-flex align-items-center justify-content-between flex-wrap">
+              <h6 className="dx-section-title mb-0">
+                After the order: <Link to={orderPath(o.projectId)}>{o.projectId}</Link>
+              </h6>
+              <small className="text-muted">
+                PM: {o.pmName || 'not assigned'} &middot; {o.status} &middot; order value {formatMoney(o.total, o.currency)}
+              </small>
+            </div>
+            <p className="small text-muted mb-0">
+              Spec changes by the PM, Sales requests, N revisions and the closing value, under {bid.code} / {o.projectId}.
+            </p>
+            <OrderAfterSale order={o} onChanged={onOrderChanged} />
+          </div>
+        </div>
+      ))}
+
+      {bid.orders.length ? <InternalNotes bid={bid} onSaved={setBid} /> : null}
 
       {bid.orders.length ? (
         <div className="card dx-inner-card mb-4">

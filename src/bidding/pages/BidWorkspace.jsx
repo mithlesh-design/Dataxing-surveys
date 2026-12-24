@@ -8,19 +8,37 @@ import useUnsavedChanges from '../../hooks/useUnsavedChanges';
 import { useApp } from '../../context/AppContext';
 import { SALES_READ_ONLY, canEditBids } from '../../data/users';
 import { formatDateTime } from '../../utils/format';
-import { biddingApi, subscribeToReplies } from '../api/biddingApi';
+import { ConflictError, biddingApi, subscribeToData, subscribeToReplies } from '../api/biddingApi';
 import BidStatusSelect from '../components/BidStatusSelect';
 import { AckStatus, AcknowledgeButton } from '../components/Acknowledge';
+import ReopenBidModal from '../components/ReopenBid';
+import { AssignGate, DuplicateAlert, PresenceAlert, RevisedAlert, SpecsConflictModal } from '../components/WorkspaceAlerts';
 import useNow from '../hooks/useNow';
-import { BID_STATUS, isClosedBid, segmentLabel } from '../constants';
+import usePresence from '../presence';
+import { ASSIGN_FIRST, BID_STATUS, isClosedBid, segmentLabel } from '../constants';
 import { BIDDING_PATH, bidPath } from '../paths';
-import { noQuoteMessage, placeQuote, quoteHtml } from '../quoteEmail';
-import { buildReply, isReplyDirty, isUnreadReply } from '../reply';
+import { noQuoteMessage, placeQuote } from '../quoteEmail';
+import { bidQuoteHtml, buildReply, isReplyDirty, isUnreadReply } from '../reply';
 import { mergeSavedSegments, specsFromBid, validateSpecs } from '../specs';
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 const CLOSED_TAB_TITLE = `Closed: the bid is ${BID_STATUS.CLOSED}, so its workflow has stopped`;
+
+// In place of the Specs / Project tab of a bid nobody is assigned to (point 4: assignment comes first).
+function UnassignedStep({ step, emailPath }) {
+  return (
+    <div className="card dx-inner-card">
+      <div className="card-body text-center py-5">
+        <h5>{step === 'project' ? 'Project' : 'Specs'} opens once the bid is assigned</h5>
+        <p className="text-muted mb-4">{ASSIGN_FIRST}</p>
+        <Link to={emailPath} className="btn btn-primary rounded-pill px-3">
+          Go to Bid Email
+        </Link>
+      </div>
+    </div>
+  );
+}
 
 // In place of the Specs / Project tab of a bid marked Bid Lost / Rejected / Passed.
 function ClosedStep({ bid, step, emailPath, canEdit }) {
@@ -32,7 +50,7 @@ function ClosedStep({ bid, step, emailPath, canEdit }) {
           {bid.code} is <strong>{BID_STATUS.CLOSED}</strong>
           {bid.statusReason ? ` (${bid.statusReason})` : ''}, so its workflow stopped here. No specifications, pricing or orders are needed, and no
           order or project can be created from it.
-          {canEdit ? ' To continue the bid, change its status.' : ''}
+          {canEdit ? ' To continue the bid (e.g. the client revised the targeting or specs), reopen it.' : ''}
         </p>
         <Link to={emailPath} className="btn btn-primary rounded-pill px-3">
           Go to Bid Email
@@ -56,7 +74,12 @@ export default function BidWorkspace() {
   const [specsDraft, setSpecsDraft] = useState(null);
   const [savingSpecs, setSavingSpecs] = useState(false);
   const [reply, setReply] = useState(null);
+  const [conflict, setConflict] = useState(null);
+  const [resolving, setResolving] = useState(false);
+  const [reopening, setReopening] = useState(false);
   const lastSaved = useRef(null);
+  // The specs revision the draft started from: a save from an older one is a conflict (someone saved meanwhile).
+  const baseRev = useRef(null);
   const now = useNow();
   const base = bidPath(bidId);
 
@@ -74,22 +97,35 @@ export default function BidWorkspace() {
     load();
   }, [load]);
 
-  // Client replies arrive while the bid is open: show them without the loading state (drafts are kept).
-  useEffect(
-    () =>
-      subscribeToReplies(() => {
-        biddingApi
-          .get(bidId)
-          .then((bid) => setState((s) => (s.bid?.id === bid.id ? { ...s, bid } : s)))
-          .catch(() => {}); // the next reply or reload catches up
-      }),
-    [bidId],
-  );
+  // Client replies arrive, or someone else changes the bid in another tab, while the bid is open: show it without the
+  // loading state (drafts are kept).
+  useEffect(() => {
+    const refresh = () => {
+      biddingApi
+        .get(bidId)
+        .then((bid) => setState((s) => (s.bid?.id === bid.id ? { ...s, bid } : s)))
+        .catch(() => {}); // the next change or reload catches up
+    };
+    const stopReplies = subscribeToReplies(refresh);
+    const stopData = subscribeToData(refresh);
+    return () => {
+      stopReplies();
+      stopData();
+    };
+  }, [bidId]);
 
   const bid = state.bid;
   const canEdit = canEditBids(currentUser);
   const unread = bid ? bid.thread.filter((m) => isUnreadReply(m, currentUser.name)).length : 0;
-  const setBid = useCallback((next) => setState((s) => ({ ...s, bid: next })), []);
+  // The results of this user's own actions. A specs change they made themselves (e.g. segments on the Bid details
+  // card) moves the base revision on, so it is not taken for someone else's.
+  const setBid = useCallback(
+    (next) => {
+      if (baseRev.current !== null && next.specsSavedBy === currentUser.name && next.specsRev === baseRev.current + 1) baseRev.current = next.specsRev;
+      setState((s) => ({ ...s, bid: next }));
+    },
+    [currentUser.name],
+  );
   const savedSpecs = useMemo(() => (bid ? specsFromBid(bid) : null), [bid]);
 
   // Follow the saved specs whenever the draft has no local edits. Segments changed on the Bid details card also go
@@ -99,16 +135,24 @@ export default function BidWorkspace() {
     const prev = lastSaved.current;
     lastSaved.current = savedSpecs;
     setSpecsDraft((draft) => {
-      if (!draft || !prev || same(draft, prev)) return savedSpecs;
+      if (!draft || !prev || same(draft, prev)) {
+        baseRev.current = bid?.specsRev || 0;
+        return savedSpecs;
+      }
       return mergeSavedSegments(draft, prev, savedSpecs);
     });
-  }, [savedSpecs]);
+  }, [savedSpecs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const closed = isClosedBid(bid);
   // A closed bid's Specs cannot be saved, so an unsaved draft no longer holds anyone on the page (it comes back if
   // the bid is reopened).
   const specsDirty = !closed && Boolean(specsDraft && savedSpecs) && !same(specsDraft, savedSpecs);
   const replyDirty = isReplyDirty(reply);
+  const step = location.pathname.split('/').pop();
+  // Conflict alerts: who else has this bid open, and whether they are editing it.
+  const others = usePresence(bid ? `bid:${bid.id}` : null, currentUser.name, step, specsDirty || replyDirty);
+  // Someone saved the specs while this draft was being edited.
+  const specsStale = specsDirty && baseRev.current !== null && (bid?.specsRev || 0) !== baseRev.current;
 
   let leaveMessage = 'You have an unsent email draft. Leave and discard it?';
   if (specsDirty) leaveMessage = replyDirty ? 'You have unsaved Specs changes and an unsent email draft. Leave without saving?' : 'You have unsaved changes in Specs. Leave without saving?';
@@ -120,22 +164,53 @@ export default function BidWorkspace() {
     message: leaveMessage,
   });
 
-  // Validates and saves the draft. Resolves { ok, errors? }; the caller shows field errors.
-  const saveSpecs = async () => {
+  // Validates and saves the draft. Resolves { ok, errors? }; the caller shows field errors. When someone else saved
+  // the specs meanwhile, the conflict dialog asks which version to keep.
+  const saveSpecs = async ({ force = false } = {}) => {
     const errors = validateSpecs(specsDraft);
     if (Object.keys(errors).length) return { ok: false, errors };
     setSavingSpecs(true);
     try {
-      const saved = await biddingApi.saveSpecs(bid.id, specsDraft, currentUser.name);
+      const saved = await biddingApi.saveSpecs(bid.id, specsDraft, currentUser.name, { baseRev: baseRev.current ?? undefined, force });
+      baseRev.current = saved.specsRev;
+      lastSaved.current = specsFromBid(saved);
       setSpecsDraft(specsFromBid(saved));
-      setBid(saved);
+      setState((s) => ({ ...s, bid: saved }));
       toast('success', `Specs saved for ${saved.code}.`);
       return { ok: true };
     } catch (err) {
+      if (err instanceof ConflictError || err.code === 'conflict') {
+        setConflict({ message: err.message });
+        return { ok: false, conflict: true };
+      }
       toast('error', `Specs were not saved: ${err.message}`);
       return { ok: false };
     } finally {
       setSavingSpecs(false);
+    }
+  };
+
+  const overwriteSpecs = async () => {
+    setResolving(true);
+    const result = await saveSpecs({ force: true });
+    setResolving(false);
+    if (result.ok || !result.conflict) setConflict(null);
+  };
+
+  const loadLatestSpecs = async () => {
+    setResolving(true);
+    try {
+      const latest = await biddingApi.get(bid.id);
+      baseRev.current = latest.specsRev;
+      lastSaved.current = specsFromBid(latest);
+      setSpecsDraft(specsFromBid(latest));
+      setState((s) => ({ ...s, bid: latest }));
+      setConflict(null);
+      toast('info', 'The latest specs were loaded. Your unsaved changes were discarded.');
+    } catch (err) {
+      toast('error', `The latest specs could not be loaded: ${err.message}`);
+    } finally {
+      setResolving(false);
     }
   };
 
@@ -152,7 +227,7 @@ export default function BidWorkspace() {
   // "Copy to Email" on Specs: puts the quote into the reply draft (replacing a quote already there) and opens
   // the Bid Email tab.
   const copyQuoteToEmail = () => {
-    const quote = quoteHtml(specsDraft);
+    const quote = bidQuoteHtml(specsDraft, bid);
     if (!quote) {
       toast('warning', noQuoteMessage(specsDraft));
       return;
@@ -195,6 +270,8 @@ export default function BidWorkspace() {
     );
   }
 
+  const unassigned = !bid.assignedTo;
+  const lockTitle = closed ? CLOSED_TAB_TITLE : ASSIGN_FIRST;
   const tabs = [
     {
       to: 'email',
@@ -209,13 +286,13 @@ export default function BidWorkspace() {
       count: specsDraft.columns.length,
       dot: specsDirty ? 'warning' : null,
       dotTitle: 'Unsaved changes',
-      disabled: closed,
-      disabledTitle: CLOSED_TAB_TITLE,
+      disabled: closed || unassigned,
+      disabledTitle: lockTitle,
     },
-    { to: 'project', label: 'Project', count: bid.orderCount || undefined, disabled: closed, disabledTitle: CLOSED_TAB_TITLE },
+    { to: 'project', label: 'Project', count: bid.orderCount || undefined, disabled: closed || unassigned, disabledTitle: lockTitle },
   ];
-  const step = location.pathname.split('/').pop();
   const stepClosed = closed && (step === 'specs' || step === 'project');
+  const stepUnassigned = !closed && unassigned && (step === 'specs' || step === 'project');
 
   const context = {
     bid,
@@ -235,6 +312,8 @@ export default function BidWorkspace() {
     setReply,
     copyQuoteToEmail,
     bypass,
+    unassigned,
+    specsStale,
   };
 
   return (
@@ -248,7 +327,8 @@ export default function BidWorkspace() {
               {bid.orders.length ? <span className="dx-bid-head-projects">{bid.orders.map((o) => o.projectId).join(', ')}</span> : null}
             </h4>
             <div className="dx-workspace-meta">
-              {bid.client} &middot; {segmentLabel(bid.segments)} &middot; Assigned To: {bid.assignedTo || 'Unassigned'} &middot; Received {formatDateTime(bid.receivedAt)}
+              {bid.client} &middot; {segmentLabel(bid.segments)} &middot; Study Type: {bid.studyTypeLabel || 'not selected'} &middot; Assigned To:{' '}
+              {bid.assignedTo || 'Unassigned'} &middot; Received {formatDateTime(bid.receivedAt)}
             </div>
           </div>
           <div className="dx-workspace-actions">
@@ -258,7 +338,7 @@ export default function BidWorkspace() {
             ) : (
               <AcknowledgeButton bid={bid} onSent={setBid} className="btn btn-light btn-sm" />
             )}
-            {canEdit && !closed ? (
+            {canEdit && !closed && !unassigned ? (
               <button
                 type="button"
                 className="btn btn-light btn-sm"
@@ -279,18 +359,58 @@ export default function BidWorkspace() {
           {SALES_READ_ONLY} Ask a Manager / TL for changes.
         </div>
       )}
+      <PresenceAlert others={others} what={bid.code} />
+      {specsStale ? (
+        <div className="alert alert-warning" role="alert">
+          <strong>The specs changed while you were editing.</strong> {bid.specsSavedBy || 'Someone'} saved them at {formatDateTime(bid.specsSavedAt)}. When you
+          save, you can keep your version or load theirs.
+        </div>
+      ) : null}
+      {unassigned && !closed ? <AssignGate bid={bid} onChanged={setBid} /> : null}
+      <DuplicateAlert bid={bid} onChanged={setBid} canEdit={canEdit} />
+      {!closed ? <RevisedAlert bid={bid} specsPath={`${base}/specs`} /> : null}
       {closed ? (
-        <div className="alert alert-secondary dx-bid-closed-note" role="status">
-          <strong>Workflow stopped.</strong> {bid.code} is {BID_STATUS.CLOSED}
-          {bid.statusReason ? ` (${bid.statusReason})` : ''}
-          {bid.closedAt ? ` since ${formatDateTime(bid.closedAt)}${bid.closedBy ? ` by ${bid.closedBy}` : ''}` : ''}. Specs, Project, orders and
-          projects are closed. The Bid Email tab and the bid&rsquo;s history stay available.
+        <div className={`alert ${bid.clientWroteAfterClosure ? 'alert-warning' : 'alert-secondary'} dx-bid-closed-note d-flex align-items-center justify-content-between flex-wrap`} role="status">
+          <div>
+            <strong>Workflow stopped.</strong> {bid.code} is {BID_STATUS.CLOSED}
+            {bid.statusReason ? ` (${bid.statusReason})` : ''}
+            {bid.closedAt ? ` since ${formatDateTime(bid.closedAt)}${bid.closedBy ? ` by ${bid.closedBy}` : ''}` : ''}. Specs, Project, orders and
+            projects are closed. The Bid Email tab and the bid&rsquo;s history stay available.
+            {bid.clientWroteAfterClosure ? (
+              <div className="mt-1">
+                <strong>The client wrote after the bid was closed</strong>, possibly with revised targeting or specs. Reopen the bid to quote again on the
+                same thread.
+              </div>
+            ) : null}
+          </div>
+          {canEdit ? (
+            <button type="button" className="btn btn-primary btn-sm ml-2" onClick={() => setReopening(true)}>
+              Reopen Bid
+            </button>
+          ) : null}
         </div>
       ) : null}
       <RouteTabs items={tabs} label="Bid sections" />
       <div className="dx-tab-panel">
-        {stepClosed ? <ClosedStep bid={bid} step={step} emailPath={`${base}/email`} canEdit={canEdit} /> : <Outlet context={context} />}
+        {stepClosed ? (
+          <ClosedStep bid={bid} step={step} emailPath={`${base}/email`} canEdit={canEdit} />
+        ) : stepUnassigned ? (
+          <UnassignedStep step={step} emailPath={`${base}/email`} />
+        ) : (
+          <Outlet context={context} />
+        )}
       </div>
+      <SpecsConflictModal conflict={conflict} busy={resolving} onClose={() => setConflict(null)} onOverwrite={overwriteSpecs} onLoadLatest={loadLatestSpecs} />
+      {reopening ? (
+        <ReopenBidModal
+          bid={bid}
+          onClose={() => setReopening(false)}
+          onSaved={(saved) => {
+            setReopening(false);
+            setBid(saved);
+          }}
+        />
+      ) : null}
     </>
   );
 }

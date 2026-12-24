@@ -6,6 +6,7 @@ import { useApp } from '../../context/AppContext';
 import { canEditBids } from '../../data/users';
 import { formatDateTime } from '../../utils/format';
 import { biddingApi } from '../api/biddingApi';
+import { lastInbound } from '../reply';
 import {
   ACK_CUSTOM,
   ACK_PRESETS,
@@ -13,14 +14,17 @@ import {
   DEFAULT_ACK_PRESET,
   ackDuration,
   ackProgress,
+  ackTemplateKey,
   acknowledgementEmail,
   acknowledgementsOf,
   canAcknowledge,
   durationLabel,
 } from '../acknowledgement';
-import { BIDS_INBOX } from '../constants';
+import { ASSIGN_FIRST, BIDS_INBOX } from '../constants';
 import useNow from '../hooks/useNow';
+import { templateSections } from '../templates';
 import EmailFrame, { MailMeta } from './EmailFrame';
+import TemplateMessage, { hasTemplateErrors } from './TemplateMessage';
 
 const ackTitle = (ack) => `Acknowledged ${formatDateTime(ack.at)} by ${ack.who}: update within the next ${ack.label}, by ${formatDateTime(ack.dueAt)}`;
 
@@ -39,6 +43,10 @@ export function AcknowledgeModal({ bid, onClose, onSent }) {
   const [touched, setTouched] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
+  const [editing, setEditing] = useState(false);
+  // The wording for this email (Template_DX Acknowledgement); null until it is edited.
+  const [sections, setSections] = useState(null);
+  const [messageErrors, setMessageErrors] = useState({});
   const now = useNow(30000);
 
   useEffect(() => {
@@ -55,18 +63,20 @@ export function AcknowledgeModal({ bid, onClose, onSent }) {
 
   const choice = ACK_PRESETS.find((p) => p.value === preset);
   const duration = choice ? ackDuration(choice.amount, choice.unit) : ackDuration(amount, unit);
-  const email = full && !duration.error ? acknowledgementEmail(full, currentUser.name, duration) : null;
+  const templateKey = full ? ackTemplateKey(full) : 'acknowledgement';
+  const email = full && !duration.error ? acknowledgementEmail(full, currentUser.name, duration, sections || undefined) : null;
+  const messageInvalid = Boolean(sections) && hasTemplateErrors(messageErrors);
   const previous = full ? acknowledgementsOf(full) : [];
   const last = previous[previous.length - 1];
   const showError = Boolean(duration.error) && (touched || preset !== ACK_CUSTOM || amount !== '');
 
   const send = async () => {
     setTouched(true);
-    if (duration.error || !email) return;
+    if (duration.error || !email || messageInvalid) return;
     setSending(true);
     setError('');
     try {
-      const saved = await biddingApi.acknowledge(bid.id, { amount: duration.amount, unit: duration.unit }, currentUser.name);
+      const saved = await biddingApi.acknowledge(bid.id, { amount: duration.amount, unit: duration.unit, sections: sections || undefined }, currentUser.name);
       toast('success', `Acknowledgement sent to ${email.to.join(', ')} for ${bid.code}: update within the next ${duration.label}.`);
       onSent?.(saved);
       onClose();
@@ -90,7 +100,7 @@ export function AcknowledgeModal({ bid, onClose, onSent }) {
             <button type="button" className="btn btn-light mr-2" onClick={onClose} disabled={sending}>
               Cancel
             </button>
-            <button type="button" className="btn btn-primary" onClick={send} disabled={sending || !email}>
+            <button type="button" className="btn btn-primary" onClick={send} disabled={sending || !email || messageInvalid}>
               {sending ? <ButtonSpinner /> : <Icon name="send" size={16} className="mr-1" />}
               Send Acknowledgement
             </button>
@@ -99,7 +109,7 @@ export function AcknowledgeModal({ bid, onClose, onSent }) {
       }
     >
       <p className="text-muted small mb-3">
-        Let {bid.contactName || 'the client'} know the request is being reviewed, and when to expect an update.
+        Let {(full && lastInbound(full)?.from?.name) || bid.contactName || 'the client'} know the request is being reviewed, and when to expect an update.
       </p>
       <fieldset className="mb-3">
         <legend className="dx-ack-legend">Expected response time</legend>
@@ -163,7 +173,30 @@ export function AcknowledgeModal({ bid, onClose, onSent }) {
         </div>
       ) : null}
 
-      <h6 className="dx-section-title mb-2">Email preview</h6>
+      <div className="d-flex align-items-center justify-content-between mb-2">
+        <h6 className="dx-section-title mb-0">Email preview</h6>
+        {full ? (
+          <button type="button" className="btn btn-link btn-sm px-0" onClick={() => setEditing((v) => !v)} aria-expanded={editing}>
+            {editing ? 'Hide the message editor' : 'Edit the message'}
+          </button>
+        ) : null}
+      </div>
+      {editing && full ? (
+        <div className="mb-3">
+          <TemplateMessage
+            key={templateKey}
+            templateKey={templateKey}
+            initial={sections || templateSections(templateKey)}
+            idPrefix="ack-msg"
+            rows={5}
+            disabled={sending}
+            onChange={(next, errs) => {
+              setSections(next);
+              setMessageErrors(errs);
+            }}
+          />
+        </div>
+      ) : null}
       {loadError ? (
         <div className="alert alert-danger small" role="alert">
           The bid could not be loaded: {loadError}
@@ -198,7 +231,8 @@ export function AcknowledgeButton({ bid, onSent, className = 'btn btn-outline-pr
         type="button"
         className={className}
         onClick={() => setOpen(true)}
-        title="Tell the client the bid is being reviewed and when to expect an update"
+        disabled={!bid.assignedTo}
+        title={bid.assignedTo ? 'Tell the client the bid is being reviewed and when to expect an update' : ASSIGN_FIRST}
         aria-label={`${label} ${bid.code}`}
       >
         {icon ? <Icon name="mail" size={15} className="mr-1" /> : null}
